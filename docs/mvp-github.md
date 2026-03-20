@@ -7,7 +7,8 @@
 - 触发源：Issue / PR 评论
 - 触发方式：`@agent + 自然语言指令`
 - 执行：调用 OpenClaw（转发 raw webhook 给 agent）
-- 回写：GitHub 评论
+- Webhook 层反馈：仅使用 GitHub reaction（不发评论）
+- 结果评论：仅由 Agent 以各自身份回写
 - 授权：仅允许白名单用户（当前：`onevcat`）
 
 > `/command` 语法可支持，但不是必须。
@@ -36,10 +37,11 @@
 4. 构造轻量 `CanonicalEvent`（携带 raw headers/payload）
 5. 白名单校验（`actor.login`）
 6. 解析 mention + 用户自然语言正文（不强制 `/command`）
-7. ack 回写："收到，开始处理（traceId）"
+7. Webhook 层添加 reaction：`👀`（working）
 8. 调 OpenClaw 执行（带 raw event）
-9. 最终回写成功/失败评论（每个 agent 各自回写）
-10. 写审计日志
+9. Agent 完成后自行评论（每个 agent 各自回写）
+10. Webhook 层在原触发 comment 添加 reaction：`✅` 或 `❌`
+11. 写审计日志
 
 ---
 
@@ -67,7 +69,8 @@
 - 可同时 mention 多个 agent（例如 `@onevtail @onevclaw`）
 - 多 mention 时默认 `dispatch=parallel` 并行执行
 - 如果只有 mention、没有正文：
-  - 回写 usage 提示，不触发执行
+  - 不触发执行；
+  - 仅添加 `❓` reaction（不发评论）
 
 ---
 
@@ -115,28 +118,30 @@ auth:
   byPlatform:
     github:
       allowedUsers: ["onevcat"]
-      denyMode: comment
+      denyMode: reaction
 ```
 
 行为：
 
 - 非 `onevcat`：不执行
-- `denyMode=comment` 时回写：
-  - "抱歉，这个机器人当前只接受白名单用户指令。"
+- `denyMode=reaction`：仅添加 `🚫` reaction（不发评论）
 - 记录拒绝审计日志
 
 ---
 
 ## 7. Writeback Strategy
 
-### 7.1 Ack
+### 7.1 Webhook-layer Status Signals（Reaction only）
 
-```text
-✅ 收到，开始处理。
-traceId: mh_20260320_xxxxx
-```
+- 开始处理：`👀`
+- 成功结束：`✅`
+- 失败结束：`❌`
+- 无有效指令：`❓`
+- 无权限：`🚫`
 
-### 7.2 Final Success（单个 agent 回写示例）
+> Webhook 层不发任何评论，仅负责 reaction 和调度。
+
+### 7.2 Agent Final Success（单个 agent 评论示例）
 
 ```text
 ✅ @onevtail 处理完成
@@ -151,7 +156,7 @@ traceId: mh_20260320_xxxxx
 - 默认不要求中心化汇总评论（可后续作为可选功能）。
 - 这样便于明确责任归属、重试单个 agent、观察各自耗时。
 
-### 7.4 Final Failure（单个 agent 回写示例）
+### 7.4 Agent Final Failure（单个 agent 评论示例）
 
 ```text
 ❌ @onevtail 处理失败
@@ -173,6 +178,7 @@ MeowHook 传给 OpenClaw 的最小输入：
 - `routing.targetAgents`
 - `routing.dispatch`
 - `raw.headers` + `raw.payload`
+- `reply.targetRef`（供 agent 回写）
 
 OpenClaw 返回最小结果：
 
@@ -181,9 +187,43 @@ OpenClaw 返回最小结果：
 - `details`（可选）
 - `artifacts`（可选）
 
+### 8.1 Agent Prompt Contract（关键）
+
+Webhook 层在调用 agent 时必须包含如下约束：
+
+1. 你正在处理 GitHub webhook 触发任务。
+2. 你必须使用你自己的 GitHub 身份（已有 `gh auth`）回写评论。
+3. 评论目标来自 `reply.targetRef`，不可随意改目标。
+4. 评论正文需包含 `traceId` 以便追踪。
+5. 若评论失败（权限/认证/API 错误），必须返回结构化错误。
+
 ---
 
-## 9. Non-Goals (MVP)
+## 9. Failure Escalation（告警）
+
+若出现以下情况，需要通知 onevcat 人工介入：
+
+- agent 执行成功但评论回写失败
+- `gh auth` 不可用或权限不足（403/404 due to permission）
+- 平台 API 连续失败超出重试阈值
+
+告警渠道（至少一种，支持多路）：
+
+- Bark push
+- Email
+
+告警内容最小字段：
+
+- `traceId`
+- repo / issue-or-pr 标识
+- agent 名称
+- 错误摘要
+- 重试次数
+- 原 comment URL
+
+---
+
+## 10. Non-Goals (MVP)
 
 - 不做复杂 command DSL
 - 不做平台统一 UI
@@ -192,12 +232,13 @@ OpenClaw 返回最小结果：
 
 ---
 
-## 10. Acceptance Criteria
+## 11. Acceptance Criteria
 
 1. `onevcat` 在 GitHub 使用自然语言 mention 可触发执行。
 2. `/command` 可用但非必需。
-3. 能快速看到 ack 评论。
-4. 最终一定有 success/failure 回写。
-5. 非白名单用户无法触发执行。
+3. 触发后能快速看到 `👀` reaction（而非 webhook 评论）。
+4. 最终由 agent 自己发出 success/failure 评论。
+5. 非白名单用户无法触发执行，并看到 `🚫` reaction。
 6. 同时 mention 多个 agent 时可并行执行，且每个 agent 会各自回写自己的结果评论。
 7. 重复 delivery 不会重复执行。
+8. agent 评论失败时可通过 Bark 或 Email 收到告警。
