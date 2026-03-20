@@ -18,7 +18,7 @@ type NotificationItem = {
   reason?: string;
   updated_at?: string;
   repository?: { full_name?: string };
-  subject?: { type?: string; url?: string };
+  subject?: { type?: string; url?: string; title?: string };
 };
 
 const seenNotificationUpdates = new Set<string>();
@@ -83,11 +83,34 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
 
     const notificationKey = `${account}:${n.id}:${n.updated_at ?? ""}`;
     if (seenNotificationUpdates.has(notificationKey)) {
+      logger.info({
+        account,
+        threadId: n.id,
+        updatedAt: n.updated_at,
+        repo: n.repository?.full_name,
+        subjectType: n.subject?.type,
+        subjectTitle: n.subject?.title,
+        skipReason: "duplicate_notification_update"
+      }, "mention notification skipped");
       continue;
     }
 
-    const resolved = await resolveMentionEvent(octokit, n, account, config.allowedGithubUsers);
-    if (!resolved) continue;
+    const decision = await resolveMentionEvent(octokit, n, account, config.allowedGithubUsers);
+    if (!decision.ok) {
+      logger.info({
+        account,
+        threadId: n.id,
+        updatedAt: n.updated_at,
+        repo: n.repository?.full_name,
+        subjectType: n.subject?.type,
+        subjectTitle: n.subject?.title,
+        skipReason: decision.reason,
+        detail: decision.detail
+      }, "mention notification skipped");
+      continue;
+    }
+
+    const resolved = decision.value;
 
     const body = JSON.stringify(resolved.payload);
     const signature = signWebhook(body, config.githubWebhookSecret);
@@ -112,7 +135,18 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
         if (first) seenNotificationUpdates.delete(first);
       }
       markPollDispatch(account);
-      logger.info({ account, deliveryId, event: resolved.event }, "mention notification dispatched");
+      logger.info({
+        account,
+        threadId: n.id,
+        updatedAt: n.updated_at,
+        repo: n.repository?.full_name,
+        subjectType: n.subject?.type,
+        subjectTitle: n.subject?.title,
+        deliveryId,
+        event: resolved.event,
+        matchedCommentId: resolved.payload.comment?.id,
+        matchedSender: resolved.payload.sender?.login
+      }, "mention notification dispatched");
     } else {
       const text = await response.text();
       logger.warn({ account, deliveryId, status: response.status, text }, "mention dispatch failed");
@@ -125,45 +159,61 @@ async function resolveMentionEvent(
   notification: NotificationItem,
   account: string,
   allowedUsers: readonly string[]
-): Promise<{ event: "issue_comment" | "pull_request_review_comment"; payload: any } | null> {
+): Promise<
+  | { ok: true; value: { event: "issue_comment" | "pull_request_review_comment"; payload: any } }
+  | { ok: false; reason: string; detail?: string }
+> {
   const subjectUrl = notification.subject?.url;
   const repoFullName = notification.repository?.full_name;
-  if (!subjectUrl || !repoFullName) return null;
+  if (!subjectUrl || !repoFullName) return { ok: false, reason: "missing_subject_or_repo" };
 
   const [owner, repo] = repoFullName.split("/");
-  if (!owner || !repo) return null;
+  if (!owner || !repo) return { ok: false, reason: "invalid_repo_name" };
 
   const issueResp = await octokit.request(`GET ${subjectUrl}`);
   const issue = issueResp.data as any;
   const issueNumber = Number(issue.number);
-  if (!issueNumber) return null;
+  if (!issueNumber) return { ok: false, reason: "missing_issue_number" };
 
   const allowedSet = new Set(allowedUsers.map((x) => x.toLowerCase()));
   const mentionRegex = new RegExp(`@${escapeRegExp(account)}\\b`, "i");
 
   const issueComments = await octokit.issues.listComments({ owner, repo, issue_number: issueNumber, per_page: 100 });
-  const latestIssueMention = [...issueComments.data].reverse().find((c: any) => {
+  const issueCommentsRev = [...issueComments.data].reverse();
+  const latestIssueMentionAny = issueCommentsRev.find((c: any) => mentionRegex.test(String(c.body ?? "")));
+  const latestIssueMentionAllowed = issueCommentsRev.find((c: any) => {
     const body = String(c.body ?? "");
     const login = String(c.user?.login ?? "").toLowerCase();
     return mentionRegex.test(body) && allowedSet.has(login);
   });
 
-  if (latestIssueMention) {
+  if (latestIssueMentionAllowed) {
     return {
-      event: "issue_comment",
-      payload: {
-        action: "created",
-        sender: normalizeUser(latestIssueMention.user),
-        repository: { full_name: repoFullName, owner: { login: owner }, name: repo },
-        issue: {
-          number: issueNumber,
-          pull_request: issue.pull_request ? {} : undefined
-        },
-        comment: {
-          id: latestIssueMention.id,
-          body: latestIssueMention.body ?? ""
+      ok: true,
+      value: {
+        event: "issue_comment",
+        payload: {
+          action: "created",
+          sender: normalizeUser(latestIssueMentionAllowed.user),
+          repository: { full_name: repoFullName, owner: { login: owner }, name: repo },
+          issue: {
+            number: issueNumber,
+            pull_request: issue.pull_request ? {} : undefined
+          },
+          comment: {
+            id: latestIssueMentionAllowed.id,
+            body: latestIssueMentionAllowed.body ?? ""
+          }
         }
       }
+    };
+  }
+
+  if (latestIssueMentionAny) {
+    return {
+      ok: false,
+      reason: "sender_not_allowed",
+      detail: String(latestIssueMentionAny.user?.login ?? "unknown")
     };
   }
 
@@ -176,30 +226,43 @@ async function resolveMentionEvent(
       per_page: 100
     });
 
-    const latestReviewMention = [...reviewComments.data].reverse().find((c: any) => {
+    const reviewCommentsRev = [...reviewComments.data].reverse();
+    const latestReviewMentionAny = reviewCommentsRev.find((c: any) => mentionRegex.test(String(c.body ?? "")));
+    const latestReviewMentionAllowed = reviewCommentsRev.find((c: any) => {
       const body = String(c.body ?? "");
       const login = String(c.user?.login ?? "").toLowerCase();
       return mentionRegex.test(body) && allowedSet.has(login);
     });
 
-    if (latestReviewMention) {
+    if (latestReviewMentionAllowed) {
       return {
-        event: "pull_request_review_comment",
-        payload: {
-          action: "created",
-          sender: normalizeUser(latestReviewMention.user),
-          repository: { full_name: repoFullName, owner: { login: owner }, name: repo },
-          pull_request: { number: issueNumber },
-          comment: {
-            id: latestReviewMention.id,
-            body: latestReviewMention.body ?? ""
+        ok: true,
+        value: {
+          event: "pull_request_review_comment",
+          payload: {
+            action: "created",
+            sender: normalizeUser(latestReviewMentionAllowed.user),
+            repository: { full_name: repoFullName, owner: { login: owner }, name: repo },
+            pull_request: { number: issueNumber },
+            comment: {
+              id: latestReviewMentionAllowed.id,
+              body: latestReviewMentionAllowed.body ?? ""
+            }
           }
         }
       };
     }
+
+    if (latestReviewMentionAny) {
+      return {
+        ok: false,
+        reason: "sender_not_allowed",
+        detail: String(latestReviewMentionAny.user?.login ?? "unknown")
+      };
+    }
   }
 
-  return null;
+  return { ok: false, reason: "no_comment_with_agent_mention" };
 }
 
 function normalizeUser(user: any): { login: string; id?: number; type?: string } {
