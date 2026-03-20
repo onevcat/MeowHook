@@ -46,19 +46,20 @@ export function buildAgentInstruction(
     `reply.targetRef: ${event.reply.targetRef}`,
     "",
     "Execution contract:",
-    "1) Understand the task from userPrompt and webhook context below.",
+    "1) Prioritize one-turn completion with useful final output. Only ask follow-up questions when absolutely necessary.",
     "2) Post the FINAL result to GitHub using your own gh auth identity.",
     "3) Use ONLY reply.targetRef as the writeback target.",
-    "4) Include traceId in your final GitHub comment.",
+    "4) Format traceId as a quote line at the end, e.g. '> traceId: <id>'.",
     "5) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
     "6) Do not ask MeowHook to post comments on your behalf.",
+    "7) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",
     "",
     "Recommended GitHub writeback steps:",
     target
       ? `- Fetch source comment: gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId}`
       : "- Parse owner/repo/commentId from reply.targetRef first.",
     "- Extract issue_url from returned JSON.",
-    "- Post issue/PR comment via: gh api <issue_url>/comments -f body='...'.",
+
     "",
     "After posting GitHub comment, notify MeowHook callback:",
     `- Success callback: curl -sS -X POST '${callback.url}' -H 'content-type: application/json' -H 'x-meowhook-callback-token: ${callback.token}' -d '{\"traceId\":\"${event.traceId}\",\"agent\":\"${agent}\",\"ok\":true}'`,

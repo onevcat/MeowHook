@@ -152,7 +152,8 @@ reactions:
 ✅ @onevtail 处理完成
 - Summary: ...
 - Notes: ...
-traceId: mh_20260320_xxxxx
+
+> traceId: mh_20260320_xxxxx
 ```
 
 ### 7.3 Multi-agent Writeback Policy
@@ -167,7 +168,8 @@ traceId: mh_20260320_xxxxx
 ❌ @onevtail 处理失败
 - Error: ...
 - Next step: ...
-traceId: mh_20260320_xxxxx
+
+> traceId: mh_20260320_xxxxx
 ```
 
 ---
@@ -197,10 +199,13 @@ OpenClaw 返回最小结果：
 Webhook 层在调用 agent 时必须包含如下约束：
 
 1. 你正在处理 GitHub webhook 触发任务。
-2. 你必须使用你自己的 GitHub 身份（已有 `gh auth`）回写评论。
-3. 评论目标来自 `reply.targetRef`，不可随意改目标。
-4. 评论正文需包含 `traceId` 以便追踪。
-5. 若评论失败（权限/认证/API 错误），必须返回结构化错误。
+2. 尽量在 **1 turn** 内给出可用结果；仅在确实必要时再做二次确认。
+3. 你必须使用你自己的 GitHub 身份（已有 `gh auth`）回写评论。
+4. 评论目标来自 `reply.targetRef`，不可随意改目标。
+5. 使用 `gh` 评论多行文本时，不要在命令里直接写 `\n`，改用 **heredoc** 或 **@file**。
+6. 评论正文末尾包含 traceId 引用行，格式：
+   - `> traceId: xxxxxx`
+7. 若评论失败（权限/认证/API 错误），必须返回结构化错误。
 
 ---
 
