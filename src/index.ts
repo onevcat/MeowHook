@@ -101,8 +101,9 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     return reply.code(200).send({ ok: true, ignored: true });
   }
 
+  const reactionActor = resolveReactionActor(event);
   const workingReactionId = await safeWorkingReaction(
-    () => githubAction.markWorking(event),
+    () => githubAction.markWorking(event, reactionActor ?? undefined),
     logger,
     event.traceId
   );
@@ -111,13 +112,13 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
   if (!result.accepted) {
     if (workingReactionId) {
       await safeReaction(
-        () => githubAction.clearReaction(event, workingReactionId),
+        () => githubAction.clearReaction(event, workingReactionId, reactionActor ?? undefined),
         logger,
         event.traceId,
         "clear-working"
       );
     }
-    await safeReaction(() => githubAction.markFailed(event), logger, event.traceId, "failed");
+    await safeReaction(() => githubAction.markFailed(event, reactionActor ?? undefined), logger, event.traceId, "failed");
 
     await notifyEscalation(
       config,
@@ -137,7 +138,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     );
   }
 
-  createJob(event.traceId, result.succeededAgents, event, workingReactionId);
+  createJob(event.traceId, result.succeededAgents, event, workingReactionId, reactionActor);
 
   logger.info({
     traceId: event.traceId,
@@ -197,7 +198,7 @@ app.post("/callbacks/agent-status", async (request, reply) => {
     if (job.workingReactionId) {
       const workingReactionId = job.workingReactionId;
       await safeReaction(
-        () => githubAction.clearReaction(job.event, workingReactionId),
+        () => githubAction.clearReaction(job.event, workingReactionId, job.workingReactionActor ?? undefined),
         logger,
         payload.traceId,
         "clear-working"
@@ -205,9 +206,19 @@ app.post("/callbacks/agent-status", async (request, reply) => {
     }
 
     if (job.failed.size === 0) {
-      await safeReaction(() => githubAction.markDone(job.event), logger, payload.traceId, "done");
+      await safeReaction(
+        () => githubAction.markDone(job.event, job.workingReactionActor ?? undefined),
+        logger,
+        payload.traceId,
+        "done"
+      );
     } else {
-      await safeReaction(() => githubAction.markFailed(job.event), logger, payload.traceId, "failed");
+      await safeReaction(
+        () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
+        logger,
+        payload.traceId,
+        "failed"
+      );
     }
     finalizeJob(payload.traceId);
   }
@@ -227,6 +238,16 @@ app.listen({ host: config.host, port: config.port })
 
 function isSupportedEvent(eventType: string): boolean {
   return eventType === "issue_comment.created" || eventType === "pull_request_review_comment.created";
+}
+
+function resolveReactionActor(event: { routing: { targetAgents: string[]; mentionedAgents: string[] } }): string | null {
+  const firstTarget = event.routing.targetAgents[0];
+  if (!firstTarget) return null;
+  if (firstTarget === "main") {
+    const hasOnevclawMention = event.routing.mentionedAgents.map((x) => x.toLowerCase()).includes("onevclaw");
+    if (hasOnevclawMention) return "onevclaw";
+  }
+  return firstTarget;
 }
 
 function buildSemanticEventKey(event: {

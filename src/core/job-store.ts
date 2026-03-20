@@ -7,6 +7,7 @@ interface JobState {
   failed: Set<string>;
   event: CanonicalEvent;
   workingReactionId: number | null;
+  workingReactionActor: string | null;
   createdAt: number;
 }
 
@@ -16,7 +17,8 @@ export function createJob(
   traceId: string,
   agents: string[],
   event: CanonicalEvent,
-  workingReactionId: number | null
+  workingReactionId: number | null,
+  workingReactionActor: string | null
 ): void {
   jobs.set(traceId, {
     traceId,
@@ -25,6 +27,7 @@ export function createJob(
     failed: new Set(),
     event,
     workingReactionId,
+    workingReactionActor,
     createdAt: Date.now()
   });
 

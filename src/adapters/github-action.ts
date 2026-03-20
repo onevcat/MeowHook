@@ -1,7 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
 import type { AppConfig } from "../config.js";
 import type { CanonicalEvent } from "../types.js";
+import { expandHome } from "../core/secrets.js";
 
 type ReactionContent = "eyes" | "rocket" | "confused" | "-1" | "hooray";
 
@@ -17,21 +20,22 @@ export class GitHubActionAdapter {
   private octokitFromPat: Octokit | null;
   private installationOctokit: Octokit | null = null;
   private installationExpiresAtMs = 0;
+  private agentOctokitCache = new Map<string, Octokit>();
 
   constructor(private readonly config: AppConfig) {
     this.octokitFromPat = config.githubToken ? new Octokit({ auth: config.githubToken }) : null;
   }
 
-  async markWorking(event: CanonicalEvent): Promise<number | null> {
-    return this.react(event, reactionMap.working);
+  async markWorking(event: CanonicalEvent, reactionActor?: string): Promise<number | null> {
+    return this.react(event, reactionMap.working, reactionActor);
   }
 
-  async markDone(event: CanonicalEvent): Promise<void> {
-    await this.react(event, reactionMap.done);
+  async markDone(event: CanonicalEvent, reactionActor?: string): Promise<void> {
+    await this.react(event, reactionMap.done, reactionActor);
   }
 
-  async markFailed(event: CanonicalEvent): Promise<void> {
-    await this.react(event, reactionMap.failed);
+  async markFailed(event: CanonicalEvent, reactionActor?: string): Promise<void> {
+    await this.react(event, reactionMap.failed, reactionActor);
   }
 
   async markDenied(event: CanonicalEvent): Promise<void> {
@@ -42,10 +46,10 @@ export class GitHubActionAdapter {
     await this.react(event, reactionMap.invalid);
   }
 
-  async clearReaction(event: CanonicalEvent, reactionId: number): Promise<void> {
+  async clearReaction(event: CanonicalEvent, reactionId: number, reactionActor?: string): Promise<void> {
     if (!this.config.reactionsEnabled) return;
 
-    const octokit = await this.getOctokit();
+    const octokit = await this.getOctokitForReaction(reactionActor);
     if (!octokit) return;
 
     const target = JSON.parse(event.reply.targetRef) as {
@@ -62,10 +66,10 @@ export class GitHubActionAdapter {
     });
   }
 
-  private async react(event: CanonicalEvent, content: ReactionContent): Promise<number | null> {
+  private async react(event: CanonicalEvent, content: ReactionContent, reactionActor?: string): Promise<number | null> {
     if (!this.config.reactionsEnabled) return null;
 
-    const octokit = await this.getOctokit();
+    const octokit = await this.getOctokitForReaction(reactionActor);
     if (!octokit) return null;
 
     const target = JSON.parse(event.reply.targetRef) as {
@@ -84,7 +88,32 @@ export class GitHubActionAdapter {
     return result.data.id ?? null;
   }
 
-  private async getOctokit(): Promise<Octokit | null> {
+  private async getOctokitForReaction(reactionActor?: string): Promise<Octokit | null> {
+    const actor = normalizeReactionActor(reactionActor);
+    if (actor) {
+      const agentOctokit = this.getAgentOctokit(actor);
+      if (agentOctokit) return agentOctokit;
+    }
+    return this.getFallbackOctokit();
+  }
+
+  private getAgentOctokit(actor: string): Octokit | null {
+    if (this.agentOctokitCache.has(actor)) {
+      return this.agentOctokitCache.get(actor) ?? null;
+    }
+
+    const tokenFile = path.join(expandHome(this.config.githubMentionTokenDir), `${actor}.pat`);
+    if (!fs.existsSync(tokenFile)) return null;
+
+    const token = fs.readFileSync(tokenFile, "utf8").trim();
+    if (!token) return null;
+
+    const octokit = new Octokit({ auth: token });
+    this.agentOctokitCache.set(actor, octokit);
+    return octokit;
+  }
+
+  private async getFallbackOctokit(): Promise<Octokit | null> {
     if (this.octokitFromPat) return this.octokitFromPat;
 
     const { githubAppId, githubInstallationId, githubPrivateKey } = this.config;
@@ -111,4 +140,11 @@ export class GitHubActionAdapter {
     this.installationOctokit = new Octokit({ auth: token.token });
     return this.installationOctokit;
   }
+}
+
+function normalizeReactionActor(input?: string): string | null {
+  if (!input) return null;
+  const v = input.toLowerCase();
+  if (v === "main") return "onevclaw";
+  return v;
 }
