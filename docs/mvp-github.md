@@ -94,6 +94,7 @@
 - `payload.comment.body` -> mention 解析 + `routing.userPrompt`
 - mention 列表 -> `routing.mentionedAgents`
 - 执行目标 -> `routing.targetAgents`
+  - 固定映射规则：`@onevclaw` -> `agentId=main`
 - 调度策略 -> `routing.dispatch`（默认 `parallel`）
 
 ### 5.4 Reply
