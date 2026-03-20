@@ -8,7 +8,7 @@ export function buildPrompt(text: string, mentionedAgents: string[]): string {
   for (const agent of mentionedAgents) {
     out = out.replace(new RegExp(`@${escapeRegExp(agent)}\\b`, "ig"), "");
   }
-  return out.trim();
+  return out.replace(/\s+/g, " ").trim();
 }
 
 function escapeRegExp(input: string): string {

@@ -9,3 +9,7 @@ export function isDuplicate(key: string): boolean {
   }
   return false;
 }
+
+export function __resetIdempotencyForTests(): void {
+  seen.clear();
+}

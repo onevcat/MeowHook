@@ -11,9 +11,13 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "check": "tsc -p tsconfig.json --noEmit"
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "smoke:github": "tsx scripts/smoke-github.ts"
   },
   "dependencies": {
+    "fastify-raw-body": "^5.0.0",
     "@fastify/sensible": "^6.0.3",
     "fastify": "^5.2.1",
     "pino": "^9.6.0",
@@ -23,6 +27,7 @@
   "devDependencies": {
     "@types/node": "^22.13.10",
     "tsx": "^4.19.3",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
   }
 }
