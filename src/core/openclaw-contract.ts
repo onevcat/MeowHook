@@ -54,13 +54,16 @@ export function buildAgentInstruction(
     "5) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
     "6) Do not ask MeowHook to post comments on your behalf.",
     "7) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",
+    "8) For local repo work: first look under ~/Projects/<repo>. If not found locally, clone it before operating.",
     "",
     "Recommended GitHub writeback steps:",
     target
       ? `- Preflight access: gh repo view ${target.owner}/${target.repo} --json viewerPermission --jq .viewerPermission`
       : "- Parse owner/repo/commentId from reply.targetRef first, then run preflight gh repo view owner/repo.",
     "- If preflight fails and repo owner is onevcat, run auto-access script:",
-
+    target
+      ? `  /Users/onevcat/.openclaw/workspace/Tools/ensure-repo-access.sh ${target.owner}/${target.repo} ${ghLoginForAccess} push`
+      : "  /Users/onevcat/.openclaw/workspace/Tools/ensure-repo-access.sh <owner/repo> <agent-login> push",
     "- Re-run preflight to ensure permission is ready.",
     target
       ? `- Fetch source comment: gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId}`
