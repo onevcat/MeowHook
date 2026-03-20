@@ -40,3 +40,4 @@ GITHUB_WEBHOOK_SECRET=... npm run smoke:github
 - 无权限默认：静默拒绝（仅日志）
 - reaction 默认开启（👀 处理中；🚀 全部完成；😕 失败）
 - 最终评论由各 agent 自己回写（MeowHook 本身不发业务评论）
+- 可选 mention polling 模式（通过 GitHub notifications 轮询 `reason=mention`）

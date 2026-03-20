@@ -43,12 +43,17 @@ npm run dev:local
 GITHUB_WEBHOOK_SECRET="$(cat ~/.openclaw/secrets/meowhook.key)" npm run smoke:local
 ```
 
-## 3) GitHub Webhook 调试策略
+## 3) GitHub Webhook / Polling 调试策略
 
 - 常规开发：优先本地 4311 + smoke。
 - 真实 webhook 联调：
   - 推荐临时切 dev 域名到 4311；
   - 或在短窗口内直连生产域，联调后立即恢复。
+- Mention polling（可选）：
+  - 打开 `GITHUB_MENTION_POLLING_ENABLED=true`
+  - PAT 目录：`~/.openclaw/secrets/meowhook`
+  - 文件命名：`onevtail.pat` / `onevpaw.pat` / `onevclaw.pat`
+  - 轮询间隔：`GITHUB_MENTION_POLL_INTERVAL_SECONDS`（默认 30）
 
 ## 4) 反应（reaction）语义
 

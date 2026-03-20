@@ -12,6 +12,7 @@ import { dispatchToOpenClaw } from "./core/openclaw-executor.js";
 import { notifyEscalation } from "./core/notifier.js";
 import { createJob, finalizeJob, getJob, markAgentDone } from "./core/job-store.js";
 import { z } from "zod";
+import { startGithubMentionPolling } from "./core/github-mention-poller.js";
 
 const config = loadConfig();
 const logger = pino({ level: "info" });
@@ -205,7 +206,10 @@ app.post("/callbacks/agent-status", async (request, reply) => {
 });
 
 app.listen({ host: config.host, port: config.port })
-  .then(() => logger.info({ host: config.host, port: config.port }, "MeowHook started"))
+  .then(() => {
+    logger.info({ host: config.host, port: config.port }, "MeowHook started");
+    startGithubMentionPolling(config, logger);
+  })
   .catch((err) => {
     logger.error({ err }, "failed to start");
     process.exit(1);
