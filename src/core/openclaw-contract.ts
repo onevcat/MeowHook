@@ -28,7 +28,11 @@ export const OpenClawHookAcceptedSchema = z.object({
   error: z.string().optional()
 });
 
-export function buildAgentInstruction(event: CanonicalEvent, agent: string): string {
+export function buildAgentInstruction(
+  event: CanonicalEvent,
+  agent: string,
+  callback: { url: string; token: string }
+): string {
   const target = safeParseTargetRef(event.reply.targetRef);
 
   return [
@@ -55,6 +59,10 @@ export function buildAgentInstruction(event: CanonicalEvent, agent: string): str
       : "- Parse owner/repo/commentId from reply.targetRef first.",
     "- Extract issue_url from returned JSON.",
     "- Post issue/PR comment via: gh api <issue_url>/comments -f body='...'.",
+    "",
+    "After posting GitHub comment, notify MeowHook callback:",
+    `- Success callback: curl -sS -X POST '${callback.url}' -H 'content-type: application/json' -H 'x-meowhook-callback-token: ${callback.token}' -d '{\"traceId\":\"${event.traceId}\",\"agent\":\"${agent}\",\"ok\":true}'`,
+    `- Failure callback: curl -sS -X POST '${callback.url}' -H 'content-type: application/json' -H 'x-meowhook-callback-token: ${callback.token}' -d '{\"traceId\":\"${event.traceId}\",\"agent\":\"${agent}\",\"ok\":false,\"error\":\"<reason>\"}'`,
     "",
     "Webhook context (JSON):",
     JSON.stringify(

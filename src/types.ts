@@ -37,5 +37,6 @@ export interface AuthDecision {
 
 export interface ExecutionResult {
   accepted: boolean;
+  succeededAgents: string[];
   errors: Array<{ agent: string; error: string }>;
 }

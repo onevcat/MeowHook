@@ -40,7 +40,7 @@
 7. （可选）Webhook 层添加 reaction：`👀`（working，需开启）
 8. 调 OpenClaw 执行（带 raw event）
 9. Agent 完成后自行评论（每个 agent 各自回写）
-10. Webhook 层在原触发 comment 添加 reaction：`✅` 或 `❌`
+10. Webhook 层等待 agent 回调后更新 reaction：全部完成打 `🚀`，失败打 `😕`
 11. 写审计日志
 
 ---
@@ -137,11 +137,11 @@ reactions:
 
 ### 7.1 Webhook-layer Status Signals（Reaction only, optional）
 
-- 开始处理：`👀`
-- 成功结束：`✅`
-- 失败结束：`❌`
-- 无有效指令：`❓`
-- 无权限：`🚫`
+- 开始处理 / agent 工作中：`👀`
+- 全部 agent 完成后：`🚀`
+- 任一 agent 回调失败或分发失败：`😕`
+- 无有效指令：`🎉`（hooray）
+- 无权限（仅 denyMode=reaction）：`🚫`
 
 > Webhook 层不发任何评论，仅负责调度；reaction 能力保留但默认关闭。
 
