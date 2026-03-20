@@ -19,6 +19,21 @@ npm run dev
 - `POST /webhooks/github`
 - `GET /healthz`
 
+## Quality
+
+```bash
+npm run check
+npm test
+```
+
+## Local smoke test
+
+Start service first, then:
+
+```bash
+GITHUB_WEBHOOK_SECRET=... npm run smoke:github
+```
+
 ## Current behavior (MVP)
 
 - 白名单默认：仅 `onevcat`

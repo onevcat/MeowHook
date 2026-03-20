@@ -1,4 +1,5 @@
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
+import rawBody from "fastify-raw-body";
 import sensible from "@fastify/sensible";
 import pino from "pino";
 import { loadConfig } from "./config.js";
@@ -13,6 +14,12 @@ const config = loadConfig();
 const logger = pino({ level: "info" });
 
 const app = Fastify({ logger: false, bodyLimit: 2 * 1024 * 1024 });
+await app.register(rawBody, {
+  field: "rawBody",
+  global: false,
+  encoding: "utf8",
+  runFirst: true
+});
 await app.register(sensible);
 
 const githubSource = new GitHubSourceAdapter(config);
@@ -20,8 +27,12 @@ const githubAction = new GitHubActionAdapter(config);
 
 app.get("/healthz", async () => ({ ok: true }));
 
-app.post("/webhooks/github", async (request, reply) => {
-  const rawBody = typeof request.body === "string" ? request.body : JSON.stringify(request.body ?? {});
+app.post("/webhooks/github", { config: { rawBody: true } }, async (request, reply) => {
+  const rawBody = ((request as FastifyRequest & { rawBody?: string }).rawBody ?? "");
+  if (!rawBody) {
+    logger.warn({ ip: request.ip }, "missing raw body");
+    return reply.code(400).send({ ok: false, reason: "missing_raw_body" });
+  }
   const signature = request.headers["x-hub-signature-256"] as string | undefined;
 
   const verified = githubSource.verify(rawBody, signature);
@@ -35,6 +46,11 @@ app.post("/webhooks/github", async (request, reply) => {
   }
 
   const event = githubSource.parse(request, rawBody);
+  if (!isSupportedEvent(event.source.eventType)) {
+    logger.info({ traceId: event.traceId, eventType: event.source.eventType }, "unsupported github event action ignored");
+    return reply.code(200).send({ ok: true, ignored: true });
+  }
+
   const idemKey = `${event.source.platform}:${event.source.deliveryId}:${event.source.eventType}`;
   if (isDuplicate(idemKey)) {
     logger.info({ traceId: event.traceId, idemKey }, "duplicate delivery ignored");
@@ -106,3 +122,7 @@ app.listen({ host: config.host, port: config.port })
     logger.error({ err }, "failed to start");
     process.exit(1);
   });
+
+function isSupportedEvent(eventType: string): boolean {
+  return eventType === "issue_comment.created" || eventType === "pull_request_review_comment.created";
+}

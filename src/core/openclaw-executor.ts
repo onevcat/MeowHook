@@ -1,5 +1,10 @@
 import type { AppConfig } from "../config.js";
 import type { CanonicalEvent, ExecutionResult } from "../types.js";
+import {
+  OpenClawHookAcceptedSchema,
+  OpenClawHookRequestSchema,
+  buildAgentInstruction
+} from "./openclaw-contract.js";
 
 export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEvent): Promise<ExecutionResult> {
   const errors: Array<{ agent: string; error: string }> = [];
@@ -26,20 +31,22 @@ async function invokeAgent(
   agent: string,
   userPrompt: string
 ): Promise<{ ok: boolean; agent: string; error?: string }> {
-  const message = [
-    `You are ${agent}.`,
-    `Task source: GitHub webhook`,
-    `TraceId: ${event.traceId}`,
-    `User: @${event.actor.login}`,
-    `Prompt: ${userPrompt}`,
-    "",
-    "Requirements:",
-    "1) Do the requested work based on provided raw webhook context.",
-    "2) Post the final result comment to GitHub using your own gh auth identity.",
-    "3) Comment target is specified by targetRef; do not change target.",
-    "4) Include traceId in your final comment.",
-    "5) If GitHub comment fails (auth/permission/API), return structured error."
-  ].join("\n");
+  const requestPayload = OpenClawHookRequestSchema.parse({
+    message: buildAgentInstruction({
+      ...event,
+      routing: { ...event.routing, userPrompt }
+    }, agent),
+    name: `MeowHook-GitHub-${agent}`,
+    agentId: agent,
+    wakeMode: "now",
+    deliver: false,
+    timeoutSeconds: 180,
+    context: {
+      traceId: event.traceId,
+      reply: event.reply,
+      raw: event.raw
+    }
+  });
 
   const response = await fetch(config.openclawHookUrl, {
     method: "POST",
@@ -47,24 +54,30 @@ async function invokeAgent(
       "content-type": "application/json",
       authorization: `Bearer ${config.openclawHookToken}`
     },
-    body: JSON.stringify({
-      message,
-      name: `MeowHook-GitHub-${agent}`,
-      agentId: agent,
-      wakeMode: "now",
-      deliver: false,
-      timeoutSeconds: 180,
-      model: undefined,
-      context: {
-        traceId: event.traceId,
-        reply: event.reply,
-        raw: event.raw
-      }
-    })
+    body: JSON.stringify(requestPayload)
   });
 
   if (!response.ok) {
     return { ok: false, agent, error: `openclaw_hook_http_${response.status}` };
+  }
+
+  const rawText = await response.text();
+  let parsed: unknown = {};
+  if (rawText.trim().length > 0) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      return { ok: false, agent, error: "openclaw_hook_invalid_json" };
+    }
+  }
+
+  const accepted = OpenClawHookAcceptedSchema.safeParse(parsed);
+  if (!accepted.success) {
+    return { ok: false, agent, error: "openclaw_hook_unexpected_response" };
+  }
+
+  if (accepted.data.error) {
+    return { ok: false, agent, error: `openclaw_hook_error_${accepted.data.error}` };
   }
 
   return { ok: true, agent };
