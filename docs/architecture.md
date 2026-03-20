@@ -49,8 +49,9 @@ export interface CanonicalEvent {
 
   // Lightweight routing intent
   routing: {
-    mentionedAgents: string[]; // from raw text, e.g. ["onevtail"]
-    selectedAgent?: string;    // resolved target agent
+    mentionedAgents: string[]; // from raw text, e.g. ["onevtail", "onevclaw"]
+    targetAgents: string[];    // resolved execution targets (supports multi-agent)
+    dispatch: "parallel" | "sequential";
     userPrompt: string;        // mention 后正文（自然语言，不强制 /command）
   };
 
@@ -73,6 +74,7 @@ export interface CanonicalEvent {
 - 不把 `issue/pr/comment` 字段硬编码进 CanonicalEvent。
 - 平台细节优先留在 `raw.payload`。
 - Agent 通过 raw 和少量引导词自行理解上下文。
+- 多 mention 默认多 agent 执行，`dispatch` 默认 `parallel`。
 
 ---
 
@@ -150,7 +152,7 @@ Executor 输入：`CanonicalEvent` + runtime config。
 Executor 应该把以下内容交给 Agent：
 
 - `routing.userPrompt`（自然语言正文）
-- `routing.selectedAgent`（如果已解析）
+- `routing.targetAgents` + `routing.dispatch`（支持多 agent 并行/串行）
 - `raw.headers + raw.payload`（脱敏后）
 - `traceId`
 

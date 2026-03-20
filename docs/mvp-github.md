@@ -64,6 +64,8 @@
 
 - 必须包含至少一个受支持 agent mention
 - mention 之后的正文作为 `userPrompt`
+- 可同时 mention 多个 agent（例如 `@onevtail @onevclaw`）
+- 多 mention 时默认 `dispatch=parallel` 并行执行
 - 如果只有 mention、没有正文：
   - 回写 usage 提示，不触发执行
 
@@ -88,7 +90,8 @@
 
 - `payload.comment.body` -> mention 解析 + `routing.userPrompt`
 - mention 列表 -> `routing.mentionedAgents`
-- 目标 agent -> `routing.selectedAgent`
+- 执行目标 -> `routing.targetAgents`
+- 调度策略 -> `routing.dispatch`（默认 `parallel`）
 
 ### 5.4 Reply
 
@@ -137,10 +140,14 @@ traceId: mh_20260320_xxxxx
 
 ```text
 ✅ 处理完成
+- onevtail: ...
+- onevclaw: ...
 - Summary: ...
 - Notes: ...
 traceId: mh_20260320_xxxxx
 ```
+
+> 多 agent 场景可采用“每个 agent 子结果 + 最终汇总”的回写格式。
 
 ### 7.3 Final Failure
 
@@ -161,7 +168,8 @@ MeowHook 传给 OpenClaw 的最小输入：
 - `platform=github`
 - `actor`
 - `routing.userPrompt`
-- `routing.selectedAgent`
+- `routing.targetAgents`
+- `routing.dispatch`
 - `raw.headers` + `raw.payload`
 
 OpenClaw 返回最小结果：
@@ -189,4 +197,5 @@ OpenClaw 返回最小结果：
 3. 能快速看到 ack 评论。
 4. 最终一定有 success/failure 回写。
 5. 非白名单用户无法触发执行。
-6. 重复 delivery 不会重复执行。
+6. 同时 mention 多个 agent 时可并行执行并回写结果。
+7. 重复 delivery 不会重复执行。
