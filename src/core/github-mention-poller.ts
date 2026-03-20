@@ -16,9 +16,12 @@ import {
 type NotificationItem = {
   id: string;
   reason?: string;
+  updated_at?: string;
   repository?: { full_name?: string };
   subject?: { type?: string; url?: string };
 };
+
+const seenNotificationUpdates = new Set<string>();
 
 export function startGithubMentionPolling(config: AppConfig, logger: Logger): void {
   if (!config.githubMentionPollingEnabled) {
@@ -78,6 +81,11 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
   for (const n of notifications.data as NotificationItem[]) {
     if (n.reason !== "mention") continue;
 
+    const notificationKey = `${account}:${n.id}:${n.updated_at ?? ""}`;
+    if (seenNotificationUpdates.has(notificationKey)) {
+      continue;
+    }
+
     const resolved = await resolveMentionEvent(octokit, n, account, config.allowedGithubUsers);
     if (!resolved) continue;
 
@@ -98,6 +106,11 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
 
     if (response.ok) {
       await octokit.activity.markThreadAsRead({ thread_id: Number(n.id) });
+      seenNotificationUpdates.add(notificationKey);
+      if (seenNotificationUpdates.size > 2000) {
+        const first = seenNotificationUpdates.values().next().value;
+        if (first) seenNotificationUpdates.delete(first);
+      }
       markPollDispatch(account);
       logger.info({ account, deliveryId, event: resolved.event }, "mention notification dispatched");
     } else {
