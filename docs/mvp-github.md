@@ -129,7 +129,7 @@ reactions:
 - 非 `onevcat`：不执行
 - `denyMode=silent`（默认）：静默忽略，不评论、不 reaction
 - 若启用 reaction，可按策略添加 `🚫`
-- 记录拒绝审计日志
+- 记录拒绝审计日志（至少包含：`actor.login`、`mentionedAgents`、`userPrompt`、`traceId`、`reason`）
 
 ---
 
@@ -246,3 +246,4 @@ Webhook 层在调用 agent 时必须包含如下约束：
 6. 同时 mention 多个 agent 时可并行执行，且每个 agent 会各自回写自己的结果评论。
 7. 重复 delivery 不会重复执行。
 8. agent 评论失败时可通过 Bark 或 Email 收到告警。
+9. 非白名单静默拒绝时，日志中可追踪到触发用户名与意图信息。

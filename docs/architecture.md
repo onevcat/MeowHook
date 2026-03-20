@@ -142,7 +142,7 @@ export interface AuthConfig {
 3. 不在白名单则拒绝执行
    - `denyMode=silent`：静默忽略（默认）
    - `denyMode=reaction`：可选打 `🚫` reaction
-4. 写审计日志（traceId、actor、reason）
+4. 写审计日志（traceId、actor、reason、intent）
 
 ---
 
@@ -194,8 +194,11 @@ export interface AgentResult {
 - `platform`
 - `eventType`
 - `deliveryId`
-- `actor`
-- `authResult`
+- `actor.login`（触发用户名）
+- `authResult`（allow/deny）
+- `denyReason`（如 not_in_whitelist）
+- `intent.userPrompt`（可截断）
+- `intent.mentionedAgents`
 - `executionStatus`
 - `writebackStatus`
 - `durationMs`
