@@ -170,10 +170,10 @@ export interface AgentResult {
 
 执行阶段建议：
 
-1. `markWorking`（可选 reaction，默认可关闭）
+1. `markWorking`（reaction）
 2. `run`（异步执行；多 agent 可并行）
 3. `agent comment writeback`（最终回写；由每个 agent 各自回写自己的结果）
-4. `markDone/markFailed`（可选 reaction）
+4. `markDone/markFailed`（reaction）
 
 ---
 

@@ -40,7 +40,7 @@
 7. （可选）Webhook 层添加 reaction：`👀`（working，需开启）
 8. 调 OpenClaw 执行（带 raw event）
 9. Agent 完成后自行评论（每个 agent 各自回写）
-10. （可选）Webhook 层在原触发 comment 添加 reaction：`✅` 或 `❌`
+10. Webhook 层在原触发 comment 添加 reaction：`✅` 或 `❌`
 11. 写审计日志
 
 ---
@@ -121,7 +121,7 @@ auth:
       denyMode: silent   # 默认
 
 reactions:
-  enabled: false         # 默认关闭；开启后才打 emoji
+  enabled: true          # 默认开启
 ```
 
 行为：
@@ -242,8 +242,8 @@ Webhook 层在调用 agent 时必须包含如下约束：
 2. `/command` 可用但非必需。
 3. Webhook 层不发评论；若开启 reactions，可看到 `👀/✅/❌` 状态。
 4. 最终由 agent 自己发出 success/failure 评论。
-5. 非白名单用户无法触发执行；默认静默忽略（可选 `🚫` reaction）。
+5. 非白名单用户无法触发执行；默认静默忽略（不打 `🚫`，除非显式切到 `denyMode=reaction`）。
 6. 同时 mention 多个 agent 时可并行执行，且每个 agent 会各自回写自己的结果评论。
 7. 重复 delivery 不会重复执行。
 8. agent 评论失败时可通过 Bark 或 Email 收到告警。
-9. 非白名单静默拒绝时，日志中可追踪到触发用户名与意图信息。
+9. 非白名单静默拒绝时，日志中可追踪到触发用户名与意图信息。图信息。信息。

@@ -18,7 +18,7 @@ MeowHook 是一个“薄 webhook 调度层”：
 - 触发方式：`@agent + 自然语言`
 - 多 agent：支持同时 mention，多 agent 默认并行
 - 回写方式：
-  - Webhook 层：不发评论（reaction 能力保留但默认关闭）
+  - Webhook 层：不发评论（reaction 默认开启）
   - Agent 层：由每个 agent 用自己的 GitHub 身份各自评论结果
 - 白名单：仅接受 `onevcat`
 - 非白名单默认：静默忽略
@@ -76,6 +76,7 @@ MeowHook 是一个“薄 webhook 调度层”：
 
 - 你可以在 GitHub 评论里直接 @agent 下自然语言指令并触发执行。
 - 同时 @ 多个 agent 时会并行工作，并各自回写。
-- Webhook 层不发评论（reaction 默认关闭，按需开启）。
+- Webhook 层不发评论（reaction 默认开启）。
 - 非白名单请求默认静默，不会触发执行。
 - agent 回写失败能及时通知你人工介入。
+��人工介入。
