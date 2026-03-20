@@ -5,6 +5,13 @@ import { Octokit } from "@octokit/rest";
 import type { Logger } from "pino";
 import type { AppConfig } from "../config.js";
 import { expandHome } from "./secrets.js";
+import {
+  markPollAttempt,
+  markPollDispatch,
+  markPollError,
+  markPollingStarted,
+  markPollSuccess
+} from "./polling-status.js";
 
 type NotificationItem = {
   id: string;
@@ -15,9 +22,12 @@ type NotificationItem = {
 
 export function startGithubMentionPolling(config: AppConfig, logger: Logger): void {
   if (!config.githubMentionPollingEnabled) {
+    markPollingStarted(false, config.githubMentionAccounts);
     logger.info("github mention polling disabled");
     return;
   }
+
+  markPollingStarted(true, config.githubMentionAccounts);
 
   const intervalMs = Math.max(15, config.githubMentionPollIntervalSeconds) * 1000;
   const running = new Set<string>();
@@ -26,9 +36,12 @@ export function startGithubMentionPolling(config: AppConfig, logger: Logger): vo
     const run = async () => {
       if (running.has(account)) return;
       running.add(account);
+      markPollAttempt(account);
       try {
         await pollAccount(config, logger, account);
+        markPollSuccess(account);
       } catch (error) {
+        markPollError(account, error);
         logger.warn({ account, error }, "github mention polling failed");
       } finally {
         running.delete(account);
@@ -85,6 +98,7 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
 
     if (response.ok) {
       await octokit.activity.markThreadAsRead({ thread_id: Number(n.id) });
+      markPollDispatch(account);
       logger.info({ account, deliveryId, event: resolved.event }, "mention notification dispatched");
     } else {
       const text = await response.text();

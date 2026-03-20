@@ -13,6 +13,7 @@ import { notifyEscalation } from "./core/notifier.js";
 import { createJob, finalizeJob, getJob, markAgentDone } from "./core/job-store.js";
 import { z } from "zod";
 import { startGithubMentionPolling } from "./core/github-mention-poller.js";
+import { getPollingStatus } from "./core/polling-status.js";
 
 const config = loadConfig();
 const logger = pino({ level: "info" });
@@ -36,7 +37,10 @@ const AgentCallbackSchema = z.object({
   error: z.string().optional()
 });
 
-app.get("/healthz", async () => ({ ok: true }));
+app.get("/healthz", async () => ({
+  ok: true,
+  polling: getPollingStatus()
+}));
 
 app.post("/webhooks/github", { config: { rawBody: true } }, async (request, reply) => {
   const rawBody = ((request as FastifyRequest & { rawBody?: string }).rawBody ?? "");
