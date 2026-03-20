@@ -10,7 +10,7 @@ const reactionMap: Record<"working" | "done" | "failed" | "denied" | "invalid", 
   done: "rocket",
   failed: "confused",
   denied: "-1",
-  invalid: "hooray"
+  invalid: "confused"
 };
 
 export class GitHubActionAdapter {

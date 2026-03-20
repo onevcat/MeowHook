@@ -140,7 +140,7 @@ reactions:
 - 开始处理 / agent 工作中：`👀`
 - 全部 agent 完成后：`🚀`
 - 任一 agent 回调失败或分发失败：`😕`
-- 无有效指令：`🎉`（hooray）
+- 无有效指令：`😕`（confused）
 - 无权限（仅 denyMode=reaction）：`🚫`
 
 > Webhook 层不发任何评论，仅负责调度；reaction 能力保留但默认关闭。
