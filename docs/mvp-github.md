@@ -38,7 +38,7 @@
 6. 解析 mention + 用户自然语言正文（不强制 `/command`）
 7. ack 回写："收到，开始处理（traceId）"
 8. 调 OpenClaw 执行（带 raw event）
-9. 最终回写成功/失败评论
+9. 最终回写成功/失败评论（每个 agent 各自回写）
 10. 写审计日志
 
 ---
@@ -136,23 +136,25 @@ auth:
 traceId: mh_20260320_xxxxx
 ```
 
-### 7.2 Final Success
+### 7.2 Final Success（单个 agent 回写示例）
 
 ```text
-✅ 处理完成
-- onevtail: ...
-- onevclaw: ...
+✅ @onevtail 处理完成
 - Summary: ...
 - Notes: ...
 traceId: mh_20260320_xxxxx
 ```
 
-> 多 agent 场景可采用“每个 agent 子结果 + 最终汇总”的回写格式。
+### 7.3 Multi-agent Writeback Policy
 
-### 7.3 Final Failure
+- 多 agent 场景下，**每个 agent 单独回写一条自己的结果评论**。
+- 默认不要求中心化汇总评论（可后续作为可选功能）。
+- 这样便于明确责任归属、重试单个 agent、观察各自耗时。
+
+### 7.4 Final Failure（单个 agent 回写示例）
 
 ```text
-❌ 处理失败
+❌ @onevtail 处理失败
 - Error: ...
 - Next step: ...
 traceId: mh_20260320_xxxxx
@@ -197,5 +199,5 @@ OpenClaw 返回最小结果：
 3. 能快速看到 ack 评论。
 4. 最终一定有 success/failure 回写。
 5. 非白名单用户无法触发执行。
-6. 同时 mention 多个 agent 时可并行执行并回写结果。
+6. 同时 mention 多个 agent 时可并行执行，且每个 agent 会各自回写自己的结果评论。
 7. 重复 delivery 不会重复执行。

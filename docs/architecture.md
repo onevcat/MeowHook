@@ -75,6 +75,7 @@ export interface CanonicalEvent {
 - 平台细节优先留在 `raw.payload`。
 - Agent 通过 raw 和少量引导词自行理解上下文。
 - 多 mention 默认多 agent 执行，`dispatch` 默认 `parallel`。
+- 多 agent 结果默认“各自回写”，不强制中心化汇总。
 
 ---
 
@@ -98,7 +99,7 @@ export interface SourceAdapter {
 
 ### 3.2 Action Adapter
 
-职责：把 ack / 结果写回来源平台。
+职责：把 ack / 结果写回来源平台。多 agent 场景下，结果回写以“每个 agent 各自回写”为默认策略。
 
 ```ts
 export interface ActionAdapter {
@@ -169,9 +170,9 @@ export interface AgentResult {
 
 执行阶段建议：
 
-1. `ack`（快速反馈）
-2. `run`（异步执行）
-3. `success/failure`（最终回写）
+1. `ack`（快速反馈，可由 webhook 层统一回一条）
+2. `run`（异步执行；多 agent 可并行）
+3. `success/failure`（最终回写；由每个 agent 各自回写自己的结果）
 
 ---
 
