@@ -29,6 +29,8 @@ const EnvSchema = z.object({
   GITHUB_MENTION_POLLING_ENABLED: z.string().default("false").transform((v) => v === "true"),
   GITHUB_MENTION_POLL_INTERVAL_SECONDS: z.coerce.number().int().positive().default(30),
   GITHUB_MENTION_TOKEN_DIR: z.string().default("~/.openclaw/secrets/meowhook"),
+  GITHUB_MENTION_STATE_DIR: z.string().default("~/.openclaw/secrets/meowhook/poll-state"),
+  GITHUB_MENTION_CURSOR_LOOKBACK_SECONDS: z.coerce.number().int().nonnegative().default(120),
   GITHUB_MENTION_ACCOUNTS: z.string().default("onevtail,onevpaw,onevclaw"),
 
   OPENCLAW_HOOK_URL: z.string().url(),
@@ -76,6 +78,8 @@ export function loadConfig() {
     githubMentionPollingEnabled: env.GITHUB_MENTION_POLLING_ENABLED,
     githubMentionPollIntervalSeconds: env.GITHUB_MENTION_POLL_INTERVAL_SECONDS,
     githubMentionTokenDir: env.GITHUB_MENTION_TOKEN_DIR,
+    githubMentionStateDir: env.GITHUB_MENTION_STATE_DIR,
+    githubMentionCursorLookbackSeconds: env.GITHUB_MENTION_CURSOR_LOOKBACK_SECONDS,
     githubMentionAccounts: splitCsv(env.GITHUB_MENTION_ACCOUNTS),
 
     openclawHookUrl: env.OPENCLAW_HOOK_URL,
