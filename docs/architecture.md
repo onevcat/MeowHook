@@ -1,87 +1,78 @@
 # MeowHook Architecture
 
-## 1. Overview
+## 1. 设计目标
 
-MeowHook 采用统一事件管道：
+MeowHook 的 webhook 层保持“薄”：
+
+- **做少量必要结构化**（验签、幂等、授权、回写定位）
+- **尽量不做业务语义判断**
+- **把原始事件（raw）转发给 Agent 理解**
+
+核心链路：
 
 1. Webhook Ingress
 2. Platform Detection
-3. Source Adapter (verify + decode)
-4. Event Parser (to Canonical Event)
-5. Authorization (platform whitelist)
-6. Agent Executor (OpenClaw)
-7. Action Adapter (write back to source platform)
-8. Audit & Observability
+3. Source Adapter（verify + normalize envelope）
+4. Authorization（platform whitelist）
+5. Agent Executor（OpenClaw，携带 raw event）
+6. Action Adapter（回写来源平台）
+7. Audit & Observability
 
-当前 Phase 1 仅实现 GitHub Adapter，但核心接口按多平台扩展设计。
+当前 Phase 1 只实现 GitHub，但抽象可扩展到其他平台。
 
 ---
 
-## 2. Canonical Event Schema
+## 2. Canonical Event（轻量 Envelope）
 
-> 目标：把不同平台 webhook 统一成一种内部事件，后续执行层和回写层不关心平台细节。
+> CanonicalEvent 只承载“系统运行必须信息”，而不是平台业务细节。
 
 ```ts
 export interface CanonicalEvent {
   // Trace
-  traceId: string;           // 全链路唯一 ID
-  receivedAt: string;        // ISO 时间
+  traceId: string;          // 全链路 ID
+  receivedAt: string;       // ISO 时间
 
   // Source
   source: {
-    platform: "github" | string;
-    eventType: string;       // e.g. issue_comment.created
-    deliveryId?: string;     // 平台投递 ID（幂等去重）
+    platform: string;       // e.g. github
+    eventType: string;      // e.g. issue_comment.created
+    deliveryId?: string;    // 幂等关键字段
     signatureValid: boolean;
   };
 
-  // Actor
+  // Who triggered this
   actor: {
+    login: string;          // e.g. onevcat
     id?: string;
-    login: string;           // e.g. onevcat
-    type?: string;           // User/Bot/etc
+    type?: string;
   };
 
-  // Resource context
-  context: {
-    repository?: string;     // owner/repo
-    resourceType: "issue" | "pull_request" | "comment" | string;
-    resourceId?: string;
-    number?: number;         // issue/pr number
-    url?: string;
-    commentId?: string;
-    commentUrl?: string;
-    commentBody?: string;
-    branch?: string;
-    commitSha?: string;
+  // Lightweight routing intent
+  routing: {
+    mentionedAgents: string[]; // from raw text, e.g. ["onevtail"]
+    selectedAgent?: string;    // resolved target agent
+    userPrompt: string;        // mention 后正文（自然语言，不强制 /command）
   };
 
-  // Intent extracted from content
-  intent: {
-    mentionedAgents: string[];   // e.g. ["onevtail"]
-    command?: string;            // e.g. /review
-    args?: string;               // trailing text
-    rawText: string;
-  };
-
-  // Reply target
-  replyTarget: {
+  // Writeback target (opaque ref)
+  reply: {
     platform: string;
-    channel?: string;
-    targetId?: string;       // issue/pr/comment thread id
+    targetRef: string;      // 平台侧回写定位符，具体结构由 adapter 自己解析
   };
 
-  // Raw payload for debugging/audit (masked if needed)
-  raw: unknown;
+  // Raw webhook for agent understanding + audit
+  raw: {
+    headers: Record<string, string>;
+    payload: unknown;
+  };
 }
 ```
 
-### 2.1 Notes
+### 2.1 关键原则
 
-- `traceId`: 使用 `platform + deliveryId + hash` 组合，便于跨模块追踪。
-- `source.deliveryId`: 幂等键核心字段之一。
-- `intent`: 仅保留“触发执行”所需语义，避免 parser 与 executor 强耦合。
-- `raw`: 审计可用，但要遵守脱敏策略。
+- 不把 `issue/pr/comment` 字段硬编码进 CanonicalEvent。
+- 平台细节优先留在 `raw.payload`。
+- Agent 通过 raw 和少量引导词自行理解上下文。
 
 ---
 
@@ -89,7 +80,7 @@ export interface CanonicalEvent {
 
 ### 3.1 Source Adapter
 
-负责平台识别、验签、事件解码。
+职责：平台识别、验签、构造轻量 CanonicalEvent。
 
 ```ts
 export interface SourceAdapter {
@@ -105,17 +96,15 @@ export interface SourceAdapter {
 
 ### 3.2 Action Adapter
 
-负责把执行状态与结果写回来源平台。
+职责：把 ack / 结果写回来源平台。
 
 ```ts
 export interface ActionAdapter {
   platform: string;
 
-  ack(event: CanonicalEvent, message: string): Promise<void>;      // 已接单
-
-  success(event: CanonicalEvent, result: AgentResult): Promise<void>; // 成功回写
-
-  failure(event: CanonicalEvent, error: ErrorLike): Promise<void>;    // 失败回写
+  ack(event: CanonicalEvent, message: string): Promise<void>;
+  success(event: CanonicalEvent, result: AgentResult): Promise<void>;
+  failure(event: CanonicalEvent, error: ErrorLike): Promise<void>;
 }
 ```
 
@@ -132,49 +121,54 @@ export interface AdapterRegistry {
 
 ---
 
-## 4. Authorization Layer (Whitelist)
-
-平台级白名单配置：
+## 4. Authorization（平台级白名单）
 
 ```ts
 export interface AuthConfig {
   byPlatform: Record<string, {
-    allowedUsers: string[];   // e.g. { github: ["onevcat"] }
+    allowedUsers: string[];        // e.g. github: ["onevcat"]
     denyMode?: "silent" | "comment";
   }>;
 }
 ```
 
-判定逻辑：
+判定流程：
 
-1. 从 `CanonicalEvent.actor.login` 获取触发者。
-2. 按 `source.platform` 读取白名单。
-3. 不在白名单：
-   - 不触发执行；
-   - 按 `denyMode` 决定静默或回写拒绝提示；
-   - 记录审计日志（traceId + actor + reason）。
+1. 从 `event.actor.login` 获取触发用户
+2. 按 `event.source.platform` 取白名单
+3. 不在白名单则拒绝执行
+   - `denyMode=silent`：静默忽略
+   - `denyMode=comment`：回写拒绝提示
+4. 写审计日志（traceId、actor、reason）
 
 ---
 
-## 5. Execution Boundary (OpenClaw)
+## 5. Execution Boundary（OpenClaw）
 
-Executor 输入：`CanonicalEvent` + runtime config。输出：`AgentResult`。
+Executor 输入：`CanonicalEvent` + runtime config。
+
+Executor 应该把以下内容交给 Agent：
+
+- `routing.userPrompt`（自然语言正文）
+- `routing.selectedAgent`（如果已解析）
+- `raw.headers + raw.payload`（脱敏后）
+- `traceId`
 
 ```ts
 export interface AgentResult {
+  ok: boolean;
   summary: string;
   details?: string;
   artifacts?: Array<{ name: string; url?: string; content?: string }>;
   startedAt: string;
   endedAt: string;
-  ok: boolean;
 }
 ```
 
-建议执行阶段：
+执行阶段建议：
 
-1. `ack`（立即）
-2. `run`（异步）
+1. `ack`（快速反馈）
+2. `run`（异步执行）
 3. `success/failure`（最终回写）
 
 ---
@@ -182,40 +176,35 @@ export interface AgentResult {
 ## 6. Idempotency & Reliability
 
 - 幂等键建议：`platform + deliveryId + eventType`。
-- 重复投递直接返回 200 并跳过执行。
-- 失败重试遵循指数退避，避免平台限流。
-- 回写失败需单独重试，不应丢失执行结果。
+- 重复投递返回 200 并跳过执行。
+- 执行和回写分离重试，避免结果丢失。
+- 回写失败进入重试队列/死信队列。
 
 ---
 
 ## 7. Observability
 
-最少日志字段：
+最小日志字段：
 
 - `traceId`
 - `platform`
 - `eventType`
+- `deliveryId`
 - `actor`
-- `resource`
 - `authResult`
 - `executionStatus`
 - `writebackStatus`
 - `durationMs`
 
-建议后续增加：
-
-- Metrics（触发量、拒绝量、成功率、平均耗时）
-- Dead-letter queue（解析失败/回写失败）
-
 ---
 
-## 8. Phase 1 Scope
+## 8. Phase 1（GitHub only）
 
-当前只实现：
+当前实现范围：
 
 - `GitHubSourceAdapter`
 - `GitHubActionAdapter`
 - `WhitelistAuth(github: ["onevcat"])`
 - `OpenClawExecutor`
 
-其余平台保留接口，不进入当前实现。
+其余平台暂不实现，但接口保持兼容。

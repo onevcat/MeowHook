@@ -4,25 +4,25 @@
 
 本 MVP 仅覆盖 GitHub：
 
-- 触发源：Issue 评论、PR 评论
-- 触发动作：`@agent` + 指令
-- 执行：调用 OpenClaw
+- 触发源：Issue / PR 评论
+- 触发方式：`@agent + 自然语言指令`
+- 执行：调用 OpenClaw（转发 raw webhook 给 agent）
 - 回写：GitHub 评论
 - 授权：仅允许白名单用户（当前：`onevcat`）
 
+> `/command` 语法可支持，但不是必须。
+
 ---
 
-## 2. Supported GitHub Events
+## 2. Supported Events
 
-### 2.1 `issue_comment`
+### 2.1 `issue_comment` (`action=created`)
 
-- action: `created`
-- 场景：Issue 或 PR 的主评论区触发
+用于 Issue 主评论区和 PR 主评论区。
 
-### 2.2 `pull_request_review_comment`
+### 2.2 `pull_request_review_comment` (`action=created`)
 
-- action: `created`
-- 场景：PR diff 行内评论触发
+用于 PR diff 行内评论区。
 
 > 其他 action（edited/deleted）默认忽略。
 
@@ -32,62 +32,74 @@
 
 1. GitHub Webhook -> `/webhooks/github`
 2. 验签（`X-Hub-Signature-256`）
-3. 读取 `X-GitHub-Event` + payload
-4. 解析为 `CanonicalEvent`
-5. 白名单授权检查（`actor.login`）
-6. 命中触发规则（包含指定 agent mention）
-7. 立即回写 ack："收到，开始处理（traceId）"
-8. 调用 OpenClaw 执行
-9. 成功/失败回写最终评论
-10. 记录审计日志
+3. 幂等检查（`X-GitHub-Delivery`）
+4. 构造轻量 `CanonicalEvent`（携带 raw headers/payload）
+5. 白名单校验（`actor.login`）
+6. 解析 mention + 用户自然语言正文（不强制 `/command`）
+7. ack 回写："收到，开始处理（traceId）"
+8. 调 OpenClaw 执行（带 raw event）
+9. 最终回写成功/失败评论
+10. 写审计日志
 
 ---
 
-## 4. Trigger Syntax
+## 4. Trigger Rules
 
-建议统一格式：
+支持示例：
+
+```text
+@onevtail 帮我 review 这个 PR 的风险点
+@onevclaw 这个 CI 红了，帮我看下可能原因
+@onevpaw 给我总结这条讨论线程并列 TODO
+```
+
+也支持（可选）命令风格：
 
 ```text
 @onevtail /review
 @onevclaw /fix failing tests
-@onevpaw /summarize changes in this PR
 ```
 
 解析规则：
 
-- 必须包含 agent mention（`@onevtail` / `@onevclaw` / `@onevpaw`）
-- mention 后建议带 `/command`
-- 若只有 mention 没有 command：
-  - 默认回复 usage 提示，不触发执行
+- 必须包含至少一个受支持 agent mention
+- mention 之后的正文作为 `userPrompt`
+- 如果只有 mention、没有正文：
+  - 回写 usage 提示，不触发执行
 
 ---
 
-## 5. Field Mapping (GitHub -> CanonicalEvent)
+## 5. GitHub -> CanonicalEvent（最小映射）
 
-## 5.1 Common Headers
+> MVP 只映射运行必需字段，业务细节放在 raw payload 里。
+
+### 5.1 Headers
 
 - `X-GitHub-Delivery` -> `source.deliveryId`
-- `X-GitHub-Event` -> `source.eventType`（结合 action 规范化）
+- `X-GitHub-Event` + `payload.action` -> `source.eventType`
 
-### 5.2 issue_comment.created
-
-- `payload.sender.login` -> `actor.login`
-- `payload.repository.full_name` -> `context.repository`
-- `payload.issue.number` -> `context.number`
-- `payload.comment.id` -> `context.commentId`
-- `payload.comment.html_url` -> `context.commentUrl`
-- `payload.comment.body` -> `context.commentBody`
-- `payload.issue.pull_request != null` -> `context.resourceType = "pull_request"` else `"issue"`
-
-### 5.3 pull_request_review_comment.created
+### 5.2 Actor
 
 - `payload.sender.login` -> `actor.login`
-- `payload.repository.full_name` -> `context.repository`
-- `payload.pull_request.number` -> `context.number`
-- `payload.comment.id` -> `context.commentId`
-- `payload.comment.html_url` -> `context.commentUrl`
-- `payload.comment.body` -> `context.commentBody`
-- `context.resourceType = "pull_request"`
+- `payload.sender.id` -> `actor.id`
+- `payload.sender.type` -> `actor.type`
+
+### 5.3 Routing
+
+- `payload.comment.body` -> mention 解析 + `routing.userPrompt`
+- mention 列表 -> `routing.mentionedAgents`
+- 目标 agent -> `routing.selectedAgent`
+
+### 5.4 Reply
+
+- `reply.targetRef`：包含 GitHub 回写定位信息（opaque）
+  - 例如 issue/pr number、comment id、repo full_name 等
+  - 具体由 `GitHubActionAdapter` 消费，不在 CanonicalEvent 展开
+
+### 5.5 Raw
+
+- `raw.headers`：保留必要请求头（可脱敏）
+- `raw.payload`：完整 GitHub payload
 
 ---
 
@@ -99,64 +111,60 @@
 auth:
   byPlatform:
     github:
-      allowedUsers:
-        - onevcat
+      allowedUsers: ["onevcat"]
       denyMode: comment
 ```
 
 行为：
 
-- 非 `onevcat` 触发：不执行任务
-- `denyMode: comment` 时回写：
+- 非 `onevcat`：不执行
+- `denyMode=comment` 时回写：
   - "抱歉，这个机器人当前只接受白名单用户指令。"
-- 始终记录审计日志
+- 记录拒绝审计日志
 
 ---
 
 ## 7. Writeback Strategy
 
-## 7.1 Ack Comment（快速反馈）
-
-示例：
+### 7.1 Ack
 
 ```text
-✅ 已收到 @onevtail 指令，开始处理中…
+✅ 收到，开始处理。
 traceId: mh_20260320_xxxxx
 ```
 
-### 7.2 Final Comment（完成反馈）
-
-成功示例：
+### 7.2 Final Success
 
 ```text
 ✅ 处理完成
 - Summary: ...
-- Actions: ...
 - Notes: ...
 traceId: mh_20260320_xxxxx
 ```
 
-失败示例：
+### 7.3 Final Failure
 
 ```text
 ❌ 处理失败
 - Error: ...
-- Retry: ...
+- Next step: ...
 traceId: mh_20260320_xxxxx
 ```
 
 ---
 
-## 8. OpenClaw Execution Contract (MVP)
+## 8. OpenClaw Input Contract（MVP）
 
-输入（最小集合）：
+MeowHook 传给 OpenClaw 的最小输入：
 
-- repository / issue-or-pr number / comment url
-- actor.login
-- parsed command + args
-- traceId
+- `traceId`
+- `platform=github`
+- `actor`
+- `routing.userPrompt`
+- `routing.selectedAgent`
+- `raw.headers` + `raw.payload`
 
-输出（最小集合）：
+OpenClaw 返回最小结果：
 
 - `ok`（bool）
 - `summary`
@@ -167,17 +175,18 @@ traceId: mh_20260320_xxxxx
 
 ## 9. Non-Goals (MVP)
 
-- 不做 GitHub App 权限细粒度策略引擎
-- 不做多平台统一 UI
-- 不做复杂多轮会话编排
-- 不做跨仓库自动扩散执行
+- 不做复杂 command DSL
+- 不做平台统一 UI
+- 不做多平台并行接入
+- 不做复杂多轮编排
 
 ---
 
 ## 10. Acceptance Criteria
 
-1. `onevcat` 在 GitHub 评论里 `@agent + /command` 可稳定触发执行。
-2. 首条 ack 评论在短时间内出现。
-3. 完成后有最终评论（成功/失败都可见）。
-4. 非白名单用户不会触发执行。
-5. 重复 delivery 不会重复执行。
+1. `onevcat` 在 GitHub 使用自然语言 mention 可触发执行。
+2. `/command` 可用但非必需。
+3. 能快速看到 ack 评论。
+4. 最终一定有 success/failure 回写。
+5. 非白名单用户无法触发执行。
+6. 重复 delivery 不会重复执行。
