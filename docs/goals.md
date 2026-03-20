@@ -2,97 +2,80 @@
 
 ## 1) 项目愿景
 
-MeowHook 提供一个统一入口，让外部平台通过 Webhook 触发 OpenClaw 中的 Agent 工作流，并将执行结果、状态和后续操作回写到触发源平台。
+MeowHook 是一个“薄 webhook 调度层”：
 
-核心链路：
+> 任意事件源（Webhook） → 统一路由/最小解析 → OpenClaw 执行 → 回写到原平台
 
-- 任意事件源（Webhook）
-- 统一路由 / 平台识别
-- 事件解析与标准化
-- OpenClaw 执行
-- 结果与操作回写原平台
+在当前阶段，目标是让你可以直接在 GitHub 里 @ agents 干活，不依赖 Discord 等聊天入口。
+
+---
 
 ## 2) 当前范围（Phase 1）
 
-当前阶段 **只做 GitHub**，先把一条链路稳定跑通，再扩展到其他平台。
+当前只做 GitHub MVP：
 
-- 触发源：GitHub（Issue / PR 评论）
-- 触发方式：`@agent` + 指令
-- 执行后回写：GitHub 评论
+- 触发源：GitHub `issue_comment.created` / `pull_request_review_comment.created`
+- 触发方式：`@agent + 自然语言`
+- 多 agent：支持同时 mention，多 agent 默认并行
+- 回写方式：
+  - Webhook 层：不发评论（reaction 能力保留但默认关闭）
+  - Agent 层：由每个 agent 用自己的 GitHub 身份各自评论结果
+- 白名单：仅接受 `onevcat`
+- 非白名单默认：静默忽略
 
-> 多平台能力保留在架构设计中，但不进入当前 MVP 的交付范围。
+---
 
-## 3) 关键目标
+## 3) 核心设计原则
 
-- 在 GitHub 内直接触发 Agent（通过 @mention + 指令）。
-- 保留上下文：将事件上下文、任务意图和执行结果完整映射。
-- 可观测可追踪：每次触发都有任务 ID、状态、日志线索。
-- 安全可控：签名校验、权限边界、幂等、限流。
-- 明确授权：仅允许白名单用户触发。
+1. **Webhook 层尽量薄**
+   - 只做验签、幂等、白名单、路由、审计
+   - 不在 webhook 层做重业务语义
 
-## 4) 架构原则
+2. **轻量 CanonicalEvent**
+   - 只承载运行必需字段
+   - 平台细节保留在 `raw payload`
 
-### 4.1 Adapter 抽象层
+3. **自然语言优先**
+   - 不强制 `/command`
+   - mention 后正文直接作为任务提示
 
-通过 Adapter 统一不同平台的接入差异（当前先实现 GitHub Adapter）：
+4. **多 agent 协作优先**
+   - 多 mention 时默认并行分发
+   - 每个 agent 各自回写，避免中心汇总成为瓶颈
 
-- **Source Adapter**：识别事件来源平台并做验签/解码。
-- **Event Parser**：把平台事件转换为标准事件模型（Canonical Event）。
-- **Action Adapter**：将执行结果转换为平台原生回写动作（评论、状态更新、标签变更等）。
+5. **失败可见且可追踪**
+   - 全链路 traceId
+   - agent 回写失败时必须告警（Bark 或 Email）
 
-### 4.2 自动平台识别
+---
 
-基于 webhook 头信息、payload 结构和签名策略识别来源平台，路由到对应 Source Adapter。
+## 4) 安全与权限目标
 
-### 4.3 标准事件模型
+- GitHub webhook 严格验签
+- 幂等去重（按 delivery id）
+- 平台级白名单（当前 `github: ["onevcat"]`）
+- 非白名单默认静默拒绝（可按配置启用 reaction 提示）
+- 审计日志记录：触发者、事件、决策、执行结果
 
-统一抽象以下字段（示意）：
+---
 
-- `source.platform`
-- `source.eventType`
-- `source.resource`（issue/pr/comment/task）
-- `actor`
-- `context`
-- `intent`
-- `replyTarget`
-- `traceId`
+## 5) MVP 里程碑（唯一）
 
-### 4.4 执行与回写
+### Milestone A: GitHub MVP
 
-- 由标准事件驱动 OpenClaw 执行任务。
-- 将执行进度/结果映射为平台动作并回写。
-- 失败可见：异常也要回写，避免静默失败。
+- 接收并验签 GitHub webhook
+- 识别被 mention 的 agent 与自然语言任务
+- 白名单校验（仅 onevcat）
+- 调用 OpenClaw 执行（支持多 agent 并行）
+- 由各 agent 自行回写评论
+- 回写失败可告警到 onevcat（Bark/Email）
 
-### 4.5 授权与白名单
-
-按平台配置授权白名单，仅接受白名单用户指令。
-
-示例（当前 GitHub）：
-
-- `platform: github`
-- `allowedUsers: ["onevcat"]`
-
-非白名单用户触发时：
-
-- 不执行任务；
-- 可选回写一条简短拒绝提示（或静默忽略，按配置）；
-- 记录审计日志（含触发用户、事件 ID、拒绝原因）。
-
-## 5) 近期里程碑（MVP）
-
-### Milestone A: GitHub MVP（唯一里程碑）
-
-- 接收并验签 GitHub Webhook（`issue_comment` / `pull_request_review_comment`）。
-- 识别 `@agent` + 指令，生成标准事件。
-- 执行 GitHub 用户白名单校验（仅 `onevcat`）。
-- 触发 OpenClaw 执行。
-- 在 GitHub 评论“已接单 / 已完成（含结果）”。
-- 非白名单请求按策略拒绝并记录日志。
+---
 
 ## 6) 成功标准
 
-- `@onevcat` 在 GitHub 中可以稳定触发 Agent 并拿到回写结果。
-- 非白名单用户无法触发执行。
-- 不依赖 Discord 等聊天入口即可完成闭环。
-- 从触发到回写全链路稳定可追踪。
-- 后续扩展平台时仅需新增 Adapter，不改核心流程。
+- 你可以在 GitHub 评论里直接 @agent 下自然语言指令并触发执行。
+- 同时 @ 多个 agent 时会并行工作，并各自回写。
+- Webhook 层不发评论（reaction 默认关闭，按需开启）。
+- 非白名单请求默认静默，不会触发执行。
+- agent 回写失败能及时通知你人工介入。

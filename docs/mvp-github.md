@@ -7,7 +7,7 @@
 - 触发源：Issue / PR 评论
 - 触发方式：`@agent + 自然语言指令`
 - 执行：调用 OpenClaw（转发 raw webhook 给 agent）
-- Webhook 层反馈：仅使用 GitHub reaction（不发评论）
+- Webhook 层反馈：仅可使用 GitHub reaction（不发评论，默认关闭）
 - 结果评论：仅由 Agent 以各自身份回写
 - 授权：仅允许白名单用户（当前：`onevcat`）
 
@@ -37,10 +37,10 @@
 4. 构造轻量 `CanonicalEvent`（携带 raw headers/payload）
 5. 白名单校验（`actor.login`）
 6. 解析 mention + 用户自然语言正文（不强制 `/command`）
-7. Webhook 层添加 reaction：`👀`（working）
+7. （可选）Webhook 层添加 reaction：`👀`（working，需开启）
 8. 调 OpenClaw 执行（带 raw event）
 9. Agent 完成后自行评论（每个 agent 各自回写）
-10. Webhook 层在原触发 comment 添加 reaction：`✅` 或 `❌`
+10. （可选）Webhook 层在原触发 comment 添加 reaction：`✅` 或 `❌`
 11. 写审计日志
 
 ---
@@ -70,7 +70,7 @@
 - 多 mention 时默认 `dispatch=parallel` 并行执行
 - 如果只有 mention、没有正文：
   - 不触发执行；
-  - 仅添加 `❓` reaction（不发评论）
+  - 默认静默；若启用 reaction 可加 `❓`
 
 ---
 
@@ -118,20 +118,24 @@ auth:
   byPlatform:
     github:
       allowedUsers: ["onevcat"]
-      denyMode: reaction
+      denyMode: silent   # 默认
+
+reactions:
+  enabled: false         # 默认关闭；开启后才打 emoji
 ```
 
 行为：
 
 - 非 `onevcat`：不执行
-- `denyMode=reaction`：仅添加 `🚫` reaction（不发评论）
+- `denyMode=silent`（默认）：静默忽略，不评论、不 reaction
+- 若启用 reaction，可按策略添加 `🚫`
 - 记录拒绝审计日志
 
 ---
 
 ## 7. Writeback Strategy
 
-### 7.1 Webhook-layer Status Signals（Reaction only）
+### 7.1 Webhook-layer Status Signals（Reaction only, optional）
 
 - 开始处理：`👀`
 - 成功结束：`✅`
@@ -139,7 +143,7 @@ auth:
 - 无有效指令：`❓`
 - 无权限：`🚫`
 
-> Webhook 层不发任何评论，仅负责 reaction 和调度。
+> Webhook 层不发任何评论，仅负责调度；reaction 能力保留但默认关闭。
 
 ### 7.2 Agent Final Success（单个 agent 评论示例）
 
@@ -236,9 +240,9 @@ Webhook 层在调用 agent 时必须包含如下约束：
 
 1. `onevcat` 在 GitHub 使用自然语言 mention 可触发执行。
 2. `/command` 可用但非必需。
-3. 触发后能快速看到 `👀` reaction（而非 webhook 评论）。
+3. Webhook 层不发评论；若开启 reactions，可看到 `👀/✅/❌` 状态。
 4. 最终由 agent 自己发出 success/failure 评论。
-5. 非白名单用户无法触发执行，并看到 `🚫` reaction。
+5. 非白名单用户无法触发执行；默认静默忽略（可选 `🚫` reaction）。
 6. 同时 mention 多个 agent 时可并行执行，且每个 agent 会各自回写自己的结果评论。
 7. 重复 delivery 不会重复执行。
 8. agent 评论失败时可通过 Bark 或 Email 收到告警。

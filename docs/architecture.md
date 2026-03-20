@@ -99,15 +99,15 @@ export interface SourceAdapter {
 
 ### 3.2 Action Adapter
 
-职责：把 ack / 结果写回来源平台。多 agent 场景下，结果回写以“每个 agent 各自回写”为默认策略。
+职责：在 webhook 层写入轻量状态信号（通常是 reaction）。多 agent 场景下，最终业务结果由各 agent 各自评论回写。
 
 ```ts
 export interface ActionAdapter {
   platform: string;
 
-  ack(event: CanonicalEvent, message: string): Promise<void>;
-  success(event: CanonicalEvent, result: AgentResult): Promise<void>;
-  failure(event: CanonicalEvent, error: ErrorLike): Promise<void>;
+  markWorking(event: CanonicalEvent): Promise<void>; // optional reaction
+  markDone(event: CanonicalEvent): Promise<void>;    // optional reaction
+  markFailed(event: CanonicalEvent): Promise<void>;  // optional reaction
 }
 ```
 
@@ -130,7 +130,7 @@ export interface AdapterRegistry {
 export interface AuthConfig {
   byPlatform: Record<string, {
     allowedUsers: string[];        // e.g. github: ["onevcat"]
-    denyMode?: "silent" | "comment";
+    denyMode?: "silent" | "reaction"; // default: silent
   }>;
 }
 ```
@@ -140,8 +140,8 @@ export interface AuthConfig {
 1. 从 `event.actor.login` 获取触发用户
 2. 按 `event.source.platform` 取白名单
 3. 不在白名单则拒绝执行
-   - `denyMode=silent`：静默忽略
-   - `denyMode=comment`：回写拒绝提示
+   - `denyMode=silent`：静默忽略（默认）
+   - `denyMode=reaction`：可选打 `🚫` reaction
 4. 写审计日志（traceId、actor、reason）
 
 ---
@@ -170,9 +170,10 @@ export interface AgentResult {
 
 执行阶段建议：
 
-1. `ack`（快速反馈，可由 webhook 层统一回一条）
+1. `markWorking`（可选 reaction，默认可关闭）
 2. `run`（异步执行；多 agent 可并行）
-3. `success/failure`（最终回写；由每个 agent 各自回写自己的结果）
+3. `agent comment writeback`（最终回写；由每个 agent 各自回写自己的结果）
+4. `markDone/markFailed`（可选 reaction）
 
 ---
 
