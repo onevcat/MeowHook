@@ -1,3 +1,4 @@
+import "dotenv/config";
 import Fastify, { type FastifyRequest } from "fastify";
 import rawBody from "fastify-raw-body";
 import sensible from "@fastify/sensible";

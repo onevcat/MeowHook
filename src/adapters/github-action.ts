@@ -1,3 +1,4 @@
+import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
 import type { AppConfig } from "../config.js";
 import type { CanonicalEvent } from "../types.js";
@@ -13,10 +14,12 @@ const reactionMap: Record<"working" | "done" | "failed" | "denied" | "invalid", 
 };
 
 export class GitHubActionAdapter {
-  private octokit: Octokit | null;
+  private octokitFromPat: Octokit | null;
+  private installationOctokit: Octokit | null = null;
+  private installationExpiresAtMs = 0;
 
   constructor(private readonly config: AppConfig) {
-    this.octokit = config.githubToken ? new Octokit({ auth: config.githubToken }) : null;
+    this.octokitFromPat = config.githubToken ? new Octokit({ auth: config.githubToken }) : null;
   }
 
   async markWorking(event: CanonicalEvent): Promise<void> {
@@ -40,7 +43,10 @@ export class GitHubActionAdapter {
   }
 
   private async react(event: CanonicalEvent, content: ReactionContent): Promise<void> {
-    if (!this.config.reactionsEnabled || !this.octokit) return;
+    if (!this.config.reactionsEnabled) return;
+
+    const octokit = await this.getOctokit();
+    if (!octokit) return;
 
     const target = JSON.parse(event.reply.targetRef) as {
       owner: string;
@@ -48,11 +54,39 @@ export class GitHubActionAdapter {
       commentId: number;
     };
 
-    await this.octokit.reactions.createForIssueComment({
+    await octokit.reactions.createForIssueComment({
       owner: target.owner,
       repo: target.repo,
       comment_id: target.commentId,
       content
     });
+  }
+
+  private async getOctokit(): Promise<Octokit | null> {
+    if (this.octokitFromPat) return this.octokitFromPat;
+
+    const { githubAppId, githubInstallationId, githubPrivateKey } = this.config;
+    if (!githubAppId || !githubInstallationId || !githubPrivateKey) {
+      return null;
+    }
+
+    const now = Date.now();
+    if (this.installationOctokit && now < this.installationExpiresAtMs - 30_000) {
+      return this.installationOctokit;
+    }
+
+    const auth = createAppAuth({
+      appId: githubAppId,
+      privateKey: githubPrivateKey
+    });
+
+    const token = await auth({
+      type: "installation",
+      installationId: githubInstallationId
+    });
+
+    this.installationExpiresAtMs = new Date(token.expiresAt).getTime();
+    this.installationOctokit = new Octokit({ auth: token.token });
+    return this.installationOctokit;
   }
 }
