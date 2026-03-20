@@ -4,6 +4,7 @@ type PollAccountStatus = {
   lastErrorAt?: string;
   lastError?: string;
   lastDispatchAt?: string;
+  lastCursorAt?: string;
 };
 
 const state: {
@@ -41,6 +42,10 @@ export function markPollError(account: string, error: unknown): void {
 
 export function markPollDispatch(account: string): void {
   ensure(account).lastDispatchAt = new Date().toISOString();
+}
+
+export function markPollCursor(account: string, cursorAt: string): void {
+  ensure(account).lastCursorAt = cursorAt;
 }
 
 export function getPollingStatus() {

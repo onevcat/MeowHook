@@ -24,7 +24,12 @@ type NotificationItem = {
 
 type CursorState = { lastProcessedAt?: string };
 
-const seenNotificationUpdates = new Set<string>();
+type ResolvedMention = {
+  event: "issue_comment" | "pull_request_review_comment";
+  payload: any;
+};
+
+let seenNotificationUpdates = new Set<string>();
 const cursorByAccount = new Map<string, CursorState>();
 
 export function startGithubMentionPolling(config: AppConfig, logger: Logger): void {
@@ -35,6 +40,7 @@ export function startGithubMentionPolling(config: AppConfig, logger: Logger): vo
   }
 
   markPollingStarted(true, config.githubMentionAccounts);
+  seenNotificationUpdates = loadSeenNotifications(config, logger);
 
   const intervalMs = Math.max(15, config.githubMentionPollIntervalSeconds) * 1000;
   const running = new Set<string>();
@@ -87,6 +93,7 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
   });
 
   let maxProcessedAtMs = cursor.lastProcessedAt ? Date.parse(cursor.lastProcessedAt) : 0;
+  let seenSetDirty = false;
 
   for (const n of notifications.data as NotificationItem[]) {
     if (n.reason !== "mention") continue;
@@ -130,6 +137,7 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
       await octokit.activity.markThreadAsRead({ thread_id: Number(n.id) });
       seenNotificationUpdates.add(notificationKey);
       shrinkSeenSet();
+      seenSetDirty = true;
 
       if (Number.isFinite(updatedAtMs) && updatedAtMs > maxProcessedAtMs) {
         maxProcessedAtMs = updatedAtMs;
@@ -148,49 +156,59 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
       continue;
     }
 
-    const resolved = decision.value;
+    let anyDispatchOk = false;
+    for (const resolved of decision.values) {
+      const body = JSON.stringify(resolved.payload);
+      const signature = signWebhook(body, config.githubWebhookSecret);
+      const deliveryId = `poll-${account}-${n.id}-${resolved.payload.comment?.id ?? Date.now()}`;
 
-    const body = JSON.stringify(resolved.payload);
-    const signature = signWebhook(body, config.githubWebhookSecret);
-    const deliveryId = `poll-${account}-${n.id}-${resolved.payload.comment?.id ?? Date.now()}`;
+      const response = await fetch(`http://127.0.0.1:${config.port}/webhooks/github`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": resolved.event,
+          "x-github-delivery": deliveryId,
+          "x-hub-signature-256": signature
+        },
+        body
+      });
 
-    const response = await fetch(`http://127.0.0.1:${config.port}/webhooks/github`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-github-event": resolved.event,
-        "x-github-delivery": deliveryId,
-        "x-hub-signature-256": signature
-      },
-      body
-    });
+      if (response.ok) {
+        anyDispatchOk = true;
+        markPollDispatch(account);
 
-    if (response.ok) {
+        logger.info({
+          account,
+          threadId: n.id,
+          updatedAt: n.updated_at,
+          repo: n.repository?.full_name,
+          subjectType: n.subject?.type,
+          subjectTitle: n.subject?.title,
+          deliveryId,
+          event: resolved.event,
+          matchedCommentId: resolved.payload.comment?.id,
+          matchedSender: resolved.payload.sender?.login
+        }, "mention notification dispatched");
+      } else {
+        const text = await response.text();
+        logger.warn({ account, deliveryId, status: response.status, text }, "mention dispatch failed");
+      }
+    }
+
+    if (anyDispatchOk) {
       await octokit.activity.markThreadAsRead({ thread_id: Number(n.id) });
       seenNotificationUpdates.add(notificationKey);
       shrinkSeenSet();
-      markPollDispatch(account);
+      seenSetDirty = true;
 
       if (Number.isFinite(updatedAtMs) && updatedAtMs > maxProcessedAtMs) {
         maxProcessedAtMs = updatedAtMs;
       }
-
-      logger.info({
-        account,
-        threadId: n.id,
-        updatedAt: n.updated_at,
-        repo: n.repository?.full_name,
-        subjectType: n.subject?.type,
-        subjectTitle: n.subject?.title,
-        deliveryId,
-        event: resolved.event,
-        matchedCommentId: resolved.payload.comment?.id,
-        matchedSender: resolved.payload.sender?.login
-      }, "mention notification dispatched");
-    } else {
-      const text = await response.text();
-      logger.warn({ account, deliveryId, status: response.status, text }, "mention dispatch failed");
     }
+  }
+
+  if (seenSetDirty) {
+    saveSeenNotifications(config, logger);
   }
 
   if (maxProcessedAtMs > 0) {
@@ -210,7 +228,7 @@ async function resolveMentionEvent(
   allowedUsers: readonly string[],
   matchWindowSeconds: number
 ): Promise<
-  | { ok: true; value: { event: "issue_comment" | "pull_request_review_comment"; payload: any } }
+  | { ok: true; values: ResolvedMention[] }
   | { ok: false; reason: string; detail?: string }
 > {
   const subjectUrl = notification.subject?.url;
@@ -232,48 +250,43 @@ async function resolveMentionEvent(
   const hasNotificationTs = Number.isFinite(notificationTs);
   const minMatchTs = hasNotificationTs ? notificationTs - matchWindowSeconds * 1000 : Number.NEGATIVE_INFINITY;
 
-  const issueComments = await octokit.issues.listComments({ owner, repo, issue_number: issueNumber, per_page: 100 });
-  const issueCommentsRev = [...issueComments.data].reverse();
-  const latestIssueMentionAny = issueCommentsRev.find((c: any) => {
-    const body = String(c.body ?? "");
-    return mentionRegex.test(body) && isFreshMention(c.updated_at, minMatchTs);
-  });
-  const latestIssueMentionAllowed = issueCommentsRev.find((c: any) => {
-    const body = String(c.body ?? "");
-    const login = String(c.user?.login ?? "").toLowerCase();
-    return mentionRegex.test(body) && allowedSet.has(login) && isFreshMention(c.updated_at, minMatchTs);
-  });
+  const resolved: ResolvedMention[] = [];
+  let hasAnyMention = false;
+  let firstDeniedSender: string | undefined;
 
-  if (latestIssueMentionAllowed) {
-    return {
-      ok: true,
-      value: {
-        event: "issue_comment",
-        payload: {
-          action: "created",
-          sender: normalizeUser(latestIssueMentionAllowed.user),
-          repository: { full_name: repoFullName, owner: { login: owner }, name: repo },
-          issue: {
-            number: issueNumber,
-            pull_request: issue.pull_request ? {} : undefined
-          },
-          comment: {
-            id: latestIssueMentionAllowed.id,
-            body: latestIssueMentionAllowed.body ?? ""
-          }
+  // Scan issue comments
+  const issueComments = await octokit.issues.listComments({ owner, repo, issue_number: issueNumber, per_page: 100 });
+  for (const c of issueComments.data) {
+    const body = String((c as any).body ?? "");
+    if (!mentionRegex.test(body)) continue;
+    if (!isFreshMention((c as any).updated_at, minMatchTs)) continue;
+
+    hasAnyMention = true;
+    const login = String((c as any).user?.login ?? "").toLowerCase();
+    if (!allowedSet.has(login)) {
+      firstDeniedSender ??= login;
+      continue;
+    }
+
+    resolved.push({
+      event: "issue_comment",
+      payload: {
+        action: "created",
+        sender: normalizeUser((c as any).user),
+        repository: { full_name: repoFullName, owner: { login: owner }, name: repo },
+        issue: {
+          number: issueNumber,
+          pull_request: issue.pull_request ? {} : undefined
+        },
+        comment: {
+          id: (c as any).id,
+          body: (c as any).body ?? ""
         }
       }
-    };
+    });
   }
 
-  if (latestIssueMentionAny) {
-    return {
-      ok: false,
-      reason: "sender_not_allowed",
-      detail: String(latestIssueMentionAny.user?.login ?? "unknown")
-    };
-  }
-
+  // Scan PR review comments if applicable
   const isPullRequest = Boolean(issue.pull_request);
   if (isPullRequest) {
     const reviewComments = await octokit.pulls.listReviewComments({
@@ -283,43 +296,40 @@ async function resolveMentionEvent(
       per_page: 100
     });
 
-    const reviewCommentsRev = [...reviewComments.data].reverse();
-    const latestReviewMentionAny = reviewCommentsRev.find((c: any) => {
-      const body = String(c.body ?? "");
-      return mentionRegex.test(body) && isFreshMention(c.updated_at, minMatchTs);
-    });
-    const latestReviewMentionAllowed = reviewCommentsRev.find((c: any) => {
-      const body = String(c.body ?? "");
-      const login = String(c.user?.login ?? "").toLowerCase();
-      return mentionRegex.test(body) && allowedSet.has(login) && isFreshMention(c.updated_at, minMatchTs);
-    });
+    for (const c of reviewComments.data) {
+      const body = String((c as any).body ?? "");
+      if (!mentionRegex.test(body)) continue;
+      if (!isFreshMention((c as any).updated_at, minMatchTs)) continue;
 
-    if (latestReviewMentionAllowed) {
-      return {
-        ok: true,
-        value: {
-          event: "pull_request_review_comment",
-          payload: {
-            action: "created",
-            sender: normalizeUser(latestReviewMentionAllowed.user),
-            repository: { full_name: repoFullName, owner: { login: owner }, name: repo },
-            pull_request: { number: issueNumber },
-            comment: {
-              id: latestReviewMentionAllowed.id,
-              body: latestReviewMentionAllowed.body ?? ""
-            }
+      hasAnyMention = true;
+      const login = String((c as any).user?.login ?? "").toLowerCase();
+      if (!allowedSet.has(login)) {
+        firstDeniedSender ??= login;
+        continue;
+      }
+
+      resolved.push({
+        event: "pull_request_review_comment",
+        payload: {
+          action: "created",
+          sender: normalizeUser((c as any).user),
+          repository: { full_name: repoFullName, owner: { login: owner }, name: repo },
+          pull_request: { number: issueNumber },
+          comment: {
+            id: (c as any).id,
+            body: (c as any).body ?? ""
           }
         }
-      };
+      });
     }
+  }
 
-    if (latestReviewMentionAny) {
-      return {
-        ok: false,
-        reason: "sender_not_allowed",
-        detail: String(latestReviewMentionAny.user?.login ?? "unknown")
-      };
-    }
+  if (resolved.length > 0) {
+    return { ok: true, values: resolved };
+  }
+
+  if (hasAnyMention) {
+    return { ok: false, reason: "sender_not_allowed", detail: firstDeniedSender ?? "unknown" };
   }
 
   return { ok: false, reason: "no_fresh_comment_with_agent_mention", detail: `${matchWindowSeconds}s_window` };
@@ -400,4 +410,54 @@ function shrinkSeenSet(): void {
 
 function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// --- Seen notifications persistence (P2) ---
+
+function seenNotificationsFilePath(config: AppConfig): string {
+  return path.join(expandHome(config.githubMentionStateDir), "seen-notifications.json");
+}
+
+function loadSeenNotifications(config: AppConfig, logger: Logger): Set<string> {
+  const filePath = seenNotificationsFilePath(config);
+  try {
+    if (!fs.existsSync(filePath)) return new Set();
+    const data = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    if (Array.isArray(data)) {
+      const set = new Set<string>(data);
+      logger.info({ count: set.size, filePath }, "loaded seen notifications");
+      return set;
+    }
+    return new Set();
+  } catch (error) {
+    logger.warn({ filePath, error }, "failed to load seen notifications; starting fresh");
+    return new Set();
+  }
+}
+
+function saveSeenNotifications(config: AppConfig, logger: Logger): void {
+  const filePath = seenNotificationsFilePath(config);
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const entries = [...seenNotificationUpdates];
+  const tmp = `${filePath}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(entries));
+  fs.renameSync(tmp, filePath);
+}
+
+// --- Test helpers ---
+
+export {
+  resolveMentionEvent as __resolveMentionEventForTests,
+  loadSeenNotifications as __loadSeenNotificationsForTests,
+  saveSeenNotifications as __saveSeenNotificationsForTests
+};
+
+export function __resetSeenNotificationsForTests(): void {
+  seenNotificationUpdates.clear();
+}
+
+export function __getSeenNotificationsForTests(): Set<string> {
+  return seenNotificationUpdates;
 }
