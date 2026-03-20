@@ -19,6 +19,8 @@
   "dependencies": {
     "fastify-raw-body": "^5.0.0",
     "@fastify/sensible": "^6.0.3",
+    "@octokit/auth-app": "^7.1.1",
+    "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "pino": "^9.6.0",
     "zod": "^3.24.2",

@@ -1,11 +1,19 @@
 import { z } from "zod";
+import { readSecretValue } from "./core/secrets.js";
 
 const EnvSchema = z.object({
   PORT: z.coerce.number().default(4310),
   HOST: z.string().default("127.0.0.1"),
 
-  GITHUB_WEBHOOK_SECRET: z.string().min(1),
-  GITHUB_TOKEN: z.string().min(1).optional(),
+  GITHUB_WEBHOOK_SECRET: z.string().optional(),
+  GITHUB_WEBHOOK_SECRET_FILE: z.string().optional(),
+
+  // Optional PAT fallback. Prefer GitHub App auth.
+  GITHUB_TOKEN: z.string().optional(),
+  GITHUB_APP_ID: z.coerce.number().int().positive().optional(),
+  GITHUB_INSTALLATION_ID: z.coerce.number().int().positive().optional(),
+  GITHUB_PRIVATE_KEY: z.string().optional(),
+  GITHUB_PRIVATE_KEY_PATH: z.string().optional(),
 
   ALLOWED_GITHUB_USERS: z.string().default("onevcat"),
   DENY_MODE: z.enum(["silent", "reaction"]).default("silent"),
@@ -30,12 +38,25 @@ export type AppConfig = ReturnType<typeof loadConfig>;
 export function loadConfig() {
   const env = EnvSchema.parse(process.env);
 
+  const githubWebhookSecret = readSecretValue(env.GITHUB_WEBHOOK_SECRET, env.GITHUB_WEBHOOK_SECRET_FILE);
+  if (!githubWebhookSecret) {
+    throw new Error("Missing GitHub webhook secret. Set GITHUB_WEBHOOK_SECRET or GITHUB_WEBHOOK_SECRET_FILE.");
+  }
+
+  const githubPrivateKey = normalizePrivateKey(
+    readSecretValue(env.GITHUB_PRIVATE_KEY, env.GITHUB_PRIVATE_KEY_PATH)
+  );
+
   return {
     port: env.PORT,
     host: env.HOST,
 
-    githubWebhookSecret: env.GITHUB_WEBHOOK_SECRET,
+    githubWebhookSecret,
     githubToken: env.GITHUB_TOKEN,
+
+    githubAppId: env.GITHUB_APP_ID,
+    githubInstallationId: env.GITHUB_INSTALLATION_ID,
+    githubPrivateKey,
 
     allowedGithubUsers: splitCsv(env.ALLOWED_GITHUB_USERS),
     denyMode: env.DENY_MODE,
@@ -57,4 +78,10 @@ function splitCsv(input: string): string[] {
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
+}
+
+function normalizePrivateKey(value?: string): string | undefined {
+  if (!value) return undefined;
+  // Support env escaped newlines
+  return value.includes("\\n") ? value.replace(/\\n/g, "\n") : value;
 }
