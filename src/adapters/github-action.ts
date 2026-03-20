@@ -22,8 +22,8 @@ export class GitHubActionAdapter {
     this.octokitFromPat = config.githubToken ? new Octokit({ auth: config.githubToken }) : null;
   }
 
-  async markWorking(event: CanonicalEvent): Promise<void> {
-    await this.react(event, reactionMap.working);
+  async markWorking(event: CanonicalEvent): Promise<number | null> {
+    return this.react(event, reactionMap.working);
   }
 
   async markDone(event: CanonicalEvent): Promise<void> {
@@ -42,7 +42,7 @@ export class GitHubActionAdapter {
     await this.react(event, reactionMap.invalid);
   }
 
-  private async react(event: CanonicalEvent, content: ReactionContent): Promise<void> {
+  async clearReaction(event: CanonicalEvent, reactionId: number): Promise<void> {
     if (!this.config.reactionsEnabled) return;
 
     const octokit = await this.getOctokit();
@@ -54,12 +54,34 @@ export class GitHubActionAdapter {
       commentId: number;
     };
 
-    await octokit.reactions.createForIssueComment({
+    await octokit.reactions.deleteForIssueComment({
+      owner: target.owner,
+      repo: target.repo,
+      comment_id: target.commentId,
+      reaction_id: reactionId
+    });
+  }
+
+  private async react(event: CanonicalEvent, content: ReactionContent): Promise<number | null> {
+    if (!this.config.reactionsEnabled) return null;
+
+    const octokit = await this.getOctokit();
+    if (!octokit) return null;
+
+    const target = JSON.parse(event.reply.targetRef) as {
+      owner: string;
+      repo: string;
+      commentId: number;
+    };
+
+    const result = await octokit.reactions.createForIssueComment({
       owner: target.owner,
       repo: target.repo,
       comment_id: target.commentId,
       content
     });
+
+    return result.data.id ?? null;
   }
 
   private async getOctokit(): Promise<Octokit | null> {

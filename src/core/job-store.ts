@@ -6,18 +6,25 @@ interface JobState {
   done: Set<string>;
   failed: Set<string>;
   event: CanonicalEvent;
+  workingReactionId: number | null;
   createdAt: number;
 }
 
 const jobs = new Map<string, JobState>();
 
-export function createJob(traceId: string, agents: string[], event: CanonicalEvent): void {
+export function createJob(
+  traceId: string,
+  agents: string[],
+  event: CanonicalEvent,
+  workingReactionId: number | null
+): void {
   jobs.set(traceId, {
     traceId,
     pending: new Set(agents),
     done: new Set(),
     failed: new Set(),
     event,
+    workingReactionId,
     createdAt: Date.now()
   });
 
