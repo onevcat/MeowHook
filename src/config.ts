@@ -29,7 +29,7 @@ const EnvSchema = z.object({
   GITHUB_MENTION_POLLING_ENABLED: z.string().default("false").transform((v) => v === "true"),
   GITHUB_MENTION_POLL_INTERVAL_SECONDS: z.coerce.number().int().positive().default(30),
   GITHUB_MENTION_TOKEN_DIR: z.string().default("~/.openclaw/secrets/meowhook"),
-  GITHUB_MENTION_STATE_DIR: z.string().default("~/.openclaw/secrets/meowhook/poll-state"),
+  GITHUB_MENTION_STATE_DIR: z.string().default("~/.openclaw/data/meowhook/poll-state"),
   GITHUB_MENTION_CURSOR_LOOKBACK_SECONDS: z.coerce.number().int().nonnegative().default(120),
   GITHUB_MENTION_ACCOUNTS: z.string().default("onevtail,onevpaw,onevclaw"),
 
