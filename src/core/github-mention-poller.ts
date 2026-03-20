@@ -7,6 +7,7 @@ import type { AppConfig } from "../config.js";
 import { expandHome } from "./secrets.js";
 import {
   markPollAttempt,
+  markPollCursor,
   markPollDispatch,
   markPollError,
   markPollingStarted,
@@ -21,7 +22,10 @@ type NotificationItem = {
   subject?: { type?: string; url?: string; title?: string };
 };
 
+type CursorState = { lastProcessedAt?: string };
+
 const seenNotificationUpdates = new Set<string>();
+const cursorByAccount = new Map<string, CursorState>();
 
 export function startGithubMentionPolling(config: AppConfig, logger: Logger): void {
   if (!config.githubMentionPollingEnabled) {
@@ -71,15 +75,34 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
     return;
   }
 
+  const cursor = getOrLoadCursor(config, account, logger);
+  const since = buildSinceWithLookback(cursor.lastProcessedAt, config.githubMentionCursorLookbackSeconds);
+
   const octokit = new Octokit({ auth: token });
   const notifications = await octokit.activity.listNotificationsForAuthenticatedUser({
     all: false,
     participating: false,
-    per_page: 50
+    per_page: 50,
+    ...(since ? { since } : {})
   });
+
+  let maxProcessedAtMs = cursor.lastProcessedAt ? Date.parse(cursor.lastProcessedAt) : 0;
 
   for (const n of notifications.data as NotificationItem[]) {
     if (n.reason !== "mention") continue;
+
+    const updatedAt = n.updated_at;
+    const updatedAtMs = updatedAt ? Date.parse(updatedAt) : Number.NaN;
+
+    if (Number.isFinite(updatedAtMs) && maxProcessedAtMs > 0 && updatedAtMs <= maxProcessedAtMs) {
+      logger.info({
+        account,
+        threadId: n.id,
+        updatedAt,
+        skipReason: "older_than_or_equal_cursor"
+      }, "mention notification skipped");
+      continue;
+    }
 
     const notificationKey = `${account}:${n.id}:${n.updated_at ?? ""}`;
     if (seenNotificationUpdates.has(notificationKey)) {
@@ -97,6 +120,15 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
 
     const decision = await resolveMentionEvent(octokit, n, account, config.allowedGithubUsers);
     if (!decision.ok) {
+      // Decision complete at webhook layer boundary: mark read and advance cursor.
+      await octokit.activity.markThreadAsRead({ thread_id: Number(n.id) });
+      seenNotificationUpdates.add(notificationKey);
+      shrinkSeenSet();
+
+      if (Number.isFinite(updatedAtMs) && updatedAtMs > maxProcessedAtMs) {
+        maxProcessedAtMs = updatedAtMs;
+      }
+
       logger.info({
         account,
         threadId: n.id,
@@ -130,11 +162,13 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
     if (response.ok) {
       await octokit.activity.markThreadAsRead({ thread_id: Number(n.id) });
       seenNotificationUpdates.add(notificationKey);
-      if (seenNotificationUpdates.size > 2000) {
-        const first = seenNotificationUpdates.values().next().value;
-        if (first) seenNotificationUpdates.delete(first);
-      }
+      shrinkSeenSet();
       markPollDispatch(account);
+
+      if (Number.isFinite(updatedAtMs) && updatedAtMs > maxProcessedAtMs) {
+        maxProcessedAtMs = updatedAtMs;
+      }
+
       logger.info({
         account,
         threadId: n.id,
@@ -150,6 +184,15 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
     } else {
       const text = await response.text();
       logger.warn({ account, deliveryId, status: response.status, text }, "mention dispatch failed");
+    }
+  }
+
+  if (maxProcessedAtMs > 0) {
+    const nextCursor = new Date(maxProcessedAtMs).toISOString();
+    if (nextCursor !== cursor.lastProcessedAt) {
+      cursor.lastProcessedAt = nextCursor;
+      saveCursor(config, account, cursor, logger);
+      markPollCursor(account, nextCursor);
     }
   }
 }
@@ -275,6 +318,60 @@ function normalizeUser(user: any): { login: string; id?: number; type?: string }
 
 function signWebhook(body: string, secret: string): string {
   return `sha256=${crypto.createHmac("sha256", secret).update(body).digest("hex")}`;
+}
+
+function getOrLoadCursor(config: AppConfig, account: string, logger: Logger): CursorState {
+  const cached = cursorByAccount.get(account);
+  if (cached) return cached;
+
+  const loaded = loadCursor(config, account, logger);
+  cursorByAccount.set(account, loaded);
+  return loaded;
+}
+
+function loadCursor(config: AppConfig, account: string, logger: Logger): CursorState {
+  const filePath = cursorFilePath(config, account);
+  try {
+    if (!fs.existsSync(filePath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as CursorState;
+    if (parsed.lastProcessedAt) {
+      logger.info({ account, lastProcessedAt: parsed.lastProcessedAt }, "loaded poll cursor");
+    }
+    return parsed;
+  } catch (error) {
+    logger.warn({ account, filePath, error }, "failed to load poll cursor; start from fresh");
+    return {};
+  }
+}
+
+function saveCursor(config: AppConfig, account: string, cursor: CursorState, logger: Logger): void {
+  const filePath = cursorFilePath(config, account);
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const tmp = `${filePath}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(cursor, null, 2));
+  fs.renameSync(tmp, filePath);
+
+  logger.info({ account, lastProcessedAt: cursor.lastProcessedAt, filePath }, "saved poll cursor");
+}
+
+function cursorFilePath(config: AppConfig, account: string): string {
+  return path.join(expandHome(config.githubMentionStateDir), `${account}.json`);
+}
+
+function buildSinceWithLookback(lastProcessedAt: string | undefined, lookbackSeconds: number): string | undefined {
+  if (!lastProcessedAt) return undefined;
+  const t = Date.parse(lastProcessedAt);
+  if (!Number.isFinite(t)) return undefined;
+  const since = new Date(t - lookbackSeconds * 1000);
+  return since.toISOString();
+}
+
+function shrinkSeenSet(): void {
+  if (seenNotificationUpdates.size <= 2000) return;
+  const first = seenNotificationUpdates.values().next().value;
+  if (first) seenNotificationUpdates.delete(first);
 }
 
 function escapeRegExp(input: string): string {
