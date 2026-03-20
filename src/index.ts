@@ -90,10 +90,22 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     return reply.code(200).send({ ok: true, ignored: true });
   }
 
-  await safeReaction(() => githubAction.markWorking(event), logger, event.traceId, "working");
+  const workingReactionId = await safeWorkingReaction(
+    () => githubAction.markWorking(event),
+    logger,
+    event.traceId
+  );
 
   const result = await dispatchToOpenClaw(config, event);
   if (!result.accepted) {
+    if (workingReactionId) {
+      await safeReaction(
+        () => githubAction.clearReaction(event, workingReactionId),
+        logger,
+        event.traceId,
+        "clear-working"
+      );
+    }
     await safeReaction(() => githubAction.markFailed(event), logger, event.traceId, "failed");
 
     await notifyEscalation(
@@ -114,7 +126,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     );
   }
 
-  createJob(event.traceId, result.succeededAgents, event);
+  createJob(event.traceId, result.succeededAgents, event, workingReactionId);
 
   logger.info({
     traceId: event.traceId,
@@ -171,6 +183,16 @@ app.post("/callbacks/agent-status", async (request, reply) => {
   }
 
   if (job.pending.size === 0) {
+    if (job.workingReactionId) {
+      const workingReactionId = job.workingReactionId;
+      await safeReaction(
+        () => githubAction.clearReaction(job.event, workingReactionId),
+        logger,
+        payload.traceId,
+        "clear-working"
+      );
+    }
+
     if (job.failed.size === 0) {
       await safeReaction(() => githubAction.markDone(job.event), logger, payload.traceId, "done");
     } else {
@@ -197,11 +219,24 @@ async function safeReaction(
   run: () => Promise<void>,
   logger: Logger,
   traceId: string,
-  phase: "working" | "done" | "failed" | "invalid" | "denied"
+  phase: "working" | "done" | "failed" | "invalid" | "denied" | "clear-working"
 ): Promise<void> {
   try {
     await run();
   } catch (error) {
     logger.warn({ traceId, phase, error }, "reaction update failed; continuing");
+  }
+}
+
+async function safeWorkingReaction(
+  run: () => Promise<number | null>,
+  logger: Logger,
+  traceId: string
+): Promise<number | null> {
+  try {
+    return await run();
+  } catch (error) {
+    logger.warn({ traceId, phase: "working", error }, "reaction update failed; continuing");
+    return null;
   }
 }
