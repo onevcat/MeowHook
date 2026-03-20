@@ -51,10 +51,12 @@ export class GitHubSourceAdapter {
 
     const body = payload.comment?.body ?? "";
     const mentionedAgents = parseMentions(body);
-    const targetAgents = mentionedAgents.filter((x) =>
-      this.config.targetAgentLogins.map((s) => s.toLowerCase()).includes(x.toLowerCase())
-    );
-    const userPrompt = buildPrompt(body, targetAgents);
+    const targetAgents = [...new Set(
+      mentionedAgents
+        .filter((x) => this.config.targetAgentLogins.map((s) => s.toLowerCase()).includes(x.toLowerCase()))
+        .map((x) => resolveAgentId(x))
+    )];
+    const userPrompt = buildPrompt(body, mentionedAgents);
 
     const owner = payload.repository?.owner?.login ?? payload.repository?.full_name?.split("/")[0] ?? "";
     const repo = payload.repository?.name ?? payload.repository?.full_name?.split("/")[1] ?? "";
@@ -100,4 +102,10 @@ function normalizeHeaders(headers: Record<string, unknown>): Record<string, stri
     else if (typeof v === "number") out[k] = String(v);
   }
   return out;
+}
+
+function resolveAgentId(mentionedAgent: string): string {
+  const id = mentionedAgent.toLowerCase();
+  if (id === "onevclaw") return "main";
+  return id;
 }
