@@ -72,6 +72,12 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     return reply.code(200).send({ ok: true, duplicate: true });
   }
 
+  const semanticEventKey = buildSemanticEventKey(event);
+  if (semanticEventKey && isDuplicate(`semantic:${semanticEventKey}`)) {
+    logger.info({ traceId: event.traceId, semanticEventKey }, "duplicate semantic event ignored");
+    return reply.code(200).send({ ok: true, duplicate: true, semantic: true });
+  }
+
   const auth = checkWhitelist(event.actor.login, config.allowedGithubUsers);
   if (!auth.allowed) {
     if (config.denyMode === "reaction") {
@@ -221,6 +227,29 @@ app.listen({ host: config.host, port: config.port })
 
 function isSupportedEvent(eventType: string): boolean {
   return eventType === "issue_comment.created" || eventType === "pull_request_review_comment.created";
+}
+
+function buildSemanticEventKey(event: {
+  source: { platform: string; eventType: string };
+  actor: { login: string };
+  routing: { userPrompt: string };
+  reply: { targetRef: string };
+}): string | null {
+  try {
+    const target = JSON.parse(event.reply.targetRef) as { owner?: string; repo?: string; commentId?: number };
+    if (!target.owner || !target.repo || typeof target.commentId !== "number") return null;
+    return [
+      event.source.platform,
+      event.source.eventType,
+      target.owner,
+      target.repo,
+      String(target.commentId),
+      event.actor.login.toLowerCase(),
+      event.routing.userPrompt.trim().toLowerCase()
+    ].join(":");
+  } catch {
+    return null;
+  }
 }
 
 async function safeReaction(
