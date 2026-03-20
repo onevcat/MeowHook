@@ -26,6 +26,11 @@ const EnvSchema = z.object({
   TARGET_AGENT_LOGINS: z.string().default("onevtail,onevclaw,onevpaw"),
   DEFAULT_DISPATCH: z.enum(["parallel", "sequential"]).default("parallel"),
 
+  GITHUB_MENTION_POLLING_ENABLED: z.string().default("false").transform((v) => v === "true"),
+  GITHUB_MENTION_POLL_INTERVAL_SECONDS: z.coerce.number().int().positive().default(30),
+  GITHUB_MENTION_TOKEN_DIR: z.string().default("~/.openclaw/secrets/meowhook"),
+  GITHUB_MENTION_ACCOUNTS: z.string().default("onevtail,onevpaw,onevclaw"),
+
   OPENCLAW_HOOK_URL: z.string().url(),
   OPENCLAW_HOOK_TOKEN: z.string().min(1),
 
@@ -67,6 +72,11 @@ export function loadConfig() {
 
     targetAgentLogins: splitCsv(env.TARGET_AGENT_LOGINS),
     defaultDispatch: env.DEFAULT_DISPATCH,
+
+    githubMentionPollingEnabled: env.GITHUB_MENTION_POLLING_ENABLED,
+    githubMentionPollIntervalSeconds: env.GITHUB_MENTION_POLL_INTERVAL_SECONDS,
+    githubMentionTokenDir: env.GITHUB_MENTION_TOKEN_DIR,
+    githubMentionAccounts: splitCsv(env.GITHUB_MENTION_ACCOUNTS),
 
     openclawHookUrl: env.OPENCLAW_HOOK_URL,
     openclawHookToken: env.OPENCLAW_HOOK_TOKEN,

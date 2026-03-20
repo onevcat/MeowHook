@@ -10,7 +10,7 @@ export function readSecretValue(value?: string, filePath?: string): string | und
   return raw.length > 0 ? raw : undefined;
 }
 
-function expandHome(input: string): string {
+export function expandHome(input: string): string {
   if (input === "~") return os.homedir();
   if (input.startsWith("~/")) return path.join(os.homedir(), input.slice(2));
   return input;
