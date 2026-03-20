@@ -12,7 +12,7 @@ const EnvSchema = z.object({
 
   REACTIONS_ENABLED: z
     .string()
-    .default("false")
+    .default("true")
     .transform((v) => v === "true"),
 
   TARGET_AGENT_LOGINS: z.string().default("onevtail,onevclaw,onevpaw"),
