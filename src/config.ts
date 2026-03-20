@@ -29,6 +29,9 @@ const EnvSchema = z.object({
   OPENCLAW_HOOK_URL: z.string().url(),
   OPENCLAW_HOOK_TOKEN: z.string().min(1),
 
+  AGENT_CALLBACK_URL: z.string().url().default("http://127.0.0.1:4310/callbacks/agent-status"),
+  AGENT_CALLBACK_TOKEN: z.string().min(1),
+
   BARK_URL: z.string().url().optional(),
   ALERT_EMAIL_WEBHOOK_URL: z.string().url().optional()
 });
@@ -67,6 +70,9 @@ export function loadConfig() {
 
     openclawHookUrl: env.OPENCLAW_HOOK_URL,
     openclawHookToken: env.OPENCLAW_HOOK_TOKEN,
+
+    agentCallbackUrl: env.AGENT_CALLBACK_URL,
+    agentCallbackToken: env.AGENT_CALLBACK_TOKEN,
 
     barkUrl: env.BARK_URL,
     alertEmailWebhookUrl: env.ALERT_EMAIL_WEBHOOK_URL

@@ -10,6 +10,8 @@ import { isDuplicate } from "./core/idempotency.js";
 import { checkWhitelist } from "./core/auth.js";
 import { dispatchToOpenClaw } from "./core/openclaw-executor.js";
 import { notifyEscalation } from "./core/notifier.js";
+import { createJob, finalizeJob, getJob, markAgentDone } from "./core/job-store.js";
+import { z } from "zod";
 
 const config = loadConfig();
 const logger = pino({ level: "info" });
@@ -25,6 +27,13 @@ await app.register(sensible);
 
 const githubSource = new GitHubSourceAdapter(config);
 const githubAction = new GitHubActionAdapter(config);
+
+const AgentCallbackSchema = z.object({
+  traceId: z.string().min(1),
+  agent: z.string().min(1),
+  ok: z.boolean(),
+  error: z.string().optional()
+});
 
 app.get("/healthz", async () => ({ ok: true }));
 
@@ -105,16 +114,72 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     );
   }
 
-  await safeReaction(() => githubAction.markDone(event), logger, event.traceId, "done");
+  createJob(event.traceId, result.succeededAgents, event);
 
   logger.info({
     traceId: event.traceId,
     actor: event.actor.login,
     targets: event.routing.targetAgents,
+    runningAgents: result.succeededAgents,
     prompt: event.routing.userPrompt.slice(0, 200)
-  }, "request accepted and dispatched");
+  }, "request accepted and dispatched; waiting agent callbacks");
 
   return reply.code(200).send({ ok: true, traceId: event.traceId });
+});
+
+app.post("/callbacks/agent-status", async (request, reply) => {
+  const token = request.headers["x-meowhook-callback-token"];
+  if (token !== config.agentCallbackToken) {
+    logger.warn({ ip: request.ip }, "invalid callback token");
+    return reply.code(401).send({ ok: false });
+  }
+
+  const parsed = AgentCallbackSchema.safeParse(request.body);
+  if (!parsed.success) {
+    return reply.code(400).send({ ok: false, reason: "invalid_body" });
+  }
+
+  const payload = parsed.data;
+  const job = markAgentDone(payload.traceId, payload.agent, payload.ok);
+  if (!job) {
+    logger.warn({ traceId: payload.traceId, agent: payload.agent }, "callback for unknown job");
+    return reply.code(200).send({ ok: true, ignored: true });
+  }
+
+  logger.info({
+    traceId: payload.traceId,
+    agent: payload.agent,
+    ok: payload.ok,
+    pending: [...job.pending],
+    failed: [...job.failed]
+  }, "agent callback received");
+
+  if (!payload.ok) {
+    await notifyEscalation(
+      config,
+      "MeowHook: agent reported failure",
+      JSON.stringify(
+        {
+          traceId: payload.traceId,
+          agent: payload.agent,
+          error: payload.error ?? "unknown_error"
+        },
+        null,
+        2
+      )
+    );
+  }
+
+  if (job.pending.size === 0) {
+    if (job.failed.size === 0) {
+      await safeReaction(() => githubAction.markDone(job.event), logger, payload.traceId, "done");
+    } else {
+      await safeReaction(() => githubAction.markFailed(job.event), logger, payload.traceId, "failed");
+    }
+    finalizeJob(payload.traceId);
+  }
+
+  return reply.code(200).send({ ok: true });
 });
 
 app.listen({ host: config.host, port: config.port })

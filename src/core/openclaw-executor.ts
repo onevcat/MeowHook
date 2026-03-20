@@ -8,6 +8,7 @@ import {
 
 export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEvent): Promise<ExecutionResult> {
   const errors: Array<{ agent: string; error: string }> = [];
+  const succeededAgents: string[] = [];
 
   const agents = event.routing.targetAgents;
   const runs = event.routing.dispatch === "sequential"
@@ -17,10 +18,12 @@ export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEven
   const results = await runs;
   for (const r of results) {
     if (!r.ok) errors.push({ agent: r.agent, error: r.error ?? "unknown_error" });
+    else succeededAgents.push(r.agent);
   }
 
   return {
     accepted: errors.length < agents.length,
+    succeededAgents,
     errors
   };
 }
@@ -32,10 +35,14 @@ async function invokeAgent(
   userPrompt: string
 ): Promise<{ ok: boolean; agent: string; error?: string }> {
   const requestPayload = OpenClawHookRequestSchema.parse({
-    message: buildAgentInstruction({
-      ...event,
-      routing: { ...event.routing, userPrompt }
-    }, agent),
+    message: buildAgentInstruction(
+      {
+        ...event,
+        routing: { ...event.routing, userPrompt }
+      },
+      agent,
+      { url: config.agentCallbackUrl, token: config.agentCallbackToken }
+    ),
     name: `MeowHook-GitHub-${agent}`,
     agentId: agent,
     wakeMode: "now",
