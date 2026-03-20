@@ -2,7 +2,7 @@ import "dotenv/config";
 import Fastify, { type FastifyRequest } from "fastify";
 import rawBody from "fastify-raw-body";
 import sensible from "@fastify/sensible";
-import pino from "pino";
+import pino, { type Logger } from "pino";
 import { loadConfig } from "./config.js";
 import { GitHubSourceAdapter } from "./adapters/github-source.js";
 import { GitHubActionAdapter } from "./adapters/github-action.js";
@@ -61,7 +61,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
   const auth = checkWhitelist(event.actor.login, config.allowedGithubUsers);
   if (!auth.allowed) {
     if (config.denyMode === "reaction") {
-      await githubAction.markDenied(event);
+      await safeReaction(() => githubAction.markDenied(event), logger, event.traceId, "denied");
     }
 
     logger.info({
@@ -76,16 +76,16 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
   }
 
   if (!event.routing.targetAgents.length || !event.routing.userPrompt) {
-    await githubAction.markInvalid(event);
+    await safeReaction(() => githubAction.markInvalid(event), logger, event.traceId, "invalid");
     logger.info({ traceId: event.traceId, actor: event.actor.login }, "invalid request: no target agent or empty prompt");
     return reply.code(200).send({ ok: true, ignored: true });
   }
 
-  await githubAction.markWorking(event);
+  await safeReaction(() => githubAction.markWorking(event), logger, event.traceId, "working");
 
   const result = await dispatchToOpenClaw(config, event);
   if (!result.accepted) {
-    await githubAction.markFailed(event);
+    await safeReaction(() => githubAction.markFailed(event), logger, event.traceId, "failed");
 
     await notifyEscalation(
       config,
@@ -105,7 +105,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     );
   }
 
-  await githubAction.markDone(event);
+  await safeReaction(() => githubAction.markDone(event), logger, event.traceId, "done");
 
   logger.info({
     traceId: event.traceId,
@@ -126,4 +126,17 @@ app.listen({ host: config.host, port: config.port })
 
 function isSupportedEvent(eventType: string): boolean {
   return eventType === "issue_comment.created" || eventType === "pull_request_review_comment.created";
+}
+
+async function safeReaction(
+  run: () => Promise<void>,
+  logger: Logger,
+  traceId: string,
+  phase: "working" | "done" | "failed" | "invalid" | "denied"
+): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    logger.warn({ traceId, phase, error }, "reaction update failed; continuing");
+  }
 }
