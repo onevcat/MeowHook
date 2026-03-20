@@ -118,7 +118,13 @@ async function pollAccount(config: AppConfig, logger: Logger, account: string): 
       continue;
     }
 
-    const decision = await resolveMentionEvent(octokit, n, account, config.allowedGithubUsers);
+    const decision = await resolveMentionEvent(
+      octokit,
+      n,
+      account,
+      config.allowedGithubUsers,
+      config.githubMentionMatchWindowSeconds
+    );
     if (!decision.ok) {
       // Decision complete at webhook layer boundary: mark read and advance cursor.
       await octokit.activity.markThreadAsRead({ thread_id: Number(n.id) });
@@ -201,7 +207,8 @@ async function resolveMentionEvent(
   octokit: Octokit,
   notification: NotificationItem,
   account: string,
-  allowedUsers: readonly string[]
+  allowedUsers: readonly string[],
+  matchWindowSeconds: number
 ): Promise<
   | { ok: true; value: { event: "issue_comment" | "pull_request_review_comment"; payload: any } }
   | { ok: false; reason: string; detail?: string }
@@ -221,13 +228,20 @@ async function resolveMentionEvent(
   const allowedSet = new Set(allowedUsers.map((x) => x.toLowerCase()));
   const mentionRegex = new RegExp(`@${escapeRegExp(account)}\\b`, "i");
 
+  const notificationTs = notification.updated_at ? Date.parse(notification.updated_at) : Number.NaN;
+  const hasNotificationTs = Number.isFinite(notificationTs);
+  const minMatchTs = hasNotificationTs ? notificationTs - matchWindowSeconds * 1000 : Number.NEGATIVE_INFINITY;
+
   const issueComments = await octokit.issues.listComments({ owner, repo, issue_number: issueNumber, per_page: 100 });
   const issueCommentsRev = [...issueComments.data].reverse();
-  const latestIssueMentionAny = issueCommentsRev.find((c: any) => mentionRegex.test(String(c.body ?? "")));
+  const latestIssueMentionAny = issueCommentsRev.find((c: any) => {
+    const body = String(c.body ?? "");
+    return mentionRegex.test(body) && isFreshMention(c.updated_at, minMatchTs);
+  });
   const latestIssueMentionAllowed = issueCommentsRev.find((c: any) => {
     const body = String(c.body ?? "");
     const login = String(c.user?.login ?? "").toLowerCase();
-    return mentionRegex.test(body) && allowedSet.has(login);
+    return mentionRegex.test(body) && allowedSet.has(login) && isFreshMention(c.updated_at, minMatchTs);
   });
 
   if (latestIssueMentionAllowed) {
@@ -270,11 +284,14 @@ async function resolveMentionEvent(
     });
 
     const reviewCommentsRev = [...reviewComments.data].reverse();
-    const latestReviewMentionAny = reviewCommentsRev.find((c: any) => mentionRegex.test(String(c.body ?? "")));
+    const latestReviewMentionAny = reviewCommentsRev.find((c: any) => {
+      const body = String(c.body ?? "");
+      return mentionRegex.test(body) && isFreshMention(c.updated_at, minMatchTs);
+    });
     const latestReviewMentionAllowed = reviewCommentsRev.find((c: any) => {
       const body = String(c.body ?? "");
       const login = String(c.user?.login ?? "").toLowerCase();
-      return mentionRegex.test(body) && allowedSet.has(login);
+      return mentionRegex.test(body) && allowedSet.has(login) && isFreshMention(c.updated_at, minMatchTs);
     });
 
     if (latestReviewMentionAllowed) {
@@ -305,7 +322,7 @@ async function resolveMentionEvent(
     }
   }
 
-  return { ok: false, reason: "no_comment_with_agent_mention" };
+  return { ok: false, reason: "no_fresh_comment_with_agent_mention", detail: `${matchWindowSeconds}s_window` };
 }
 
 function normalizeUser(user: any): { login: string; id?: number; type?: string } {
@@ -314,6 +331,13 @@ function normalizeUser(user: any): { login: string; id?: number; type?: string }
     id: typeof user?.id === "number" ? user.id : undefined,
     type: typeof user?.type === "string" ? user.type : undefined
   };
+}
+
+function isFreshMention(updatedAt: string | undefined, minMatchTs: number): boolean {
+  if (!updatedAt) return false;
+  const ts = Date.parse(updatedAt);
+  if (!Number.isFinite(ts)) return false;
+  return ts >= minMatchTs;
 }
 
 function signWebhook(body: string, secret: string): string {
