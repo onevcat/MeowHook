@@ -202,10 +202,14 @@ Webhook 层在调用 agent 时必须包含如下约束：
 2. 尽量在 **1 turn** 内给出可用结果；仅在确实必要时再做二次确认。
 3. 你必须使用你自己的 GitHub 身份（已有 `gh auth`）回写评论。
 4. 评论目标来自 `reply.targetRef`，不可随意改目标。
-5. 使用 `gh` 评论多行文本时，不要在命令里直接写 `\n`，改用 **heredoc** 或 **@file**。
-6. 评论正文末尾包含 traceId 引用行，格式：
+5. 先做仓库权限预检查（`gh repo view owner/repo`）。
+6. 若无权限且仓库 owner 是 `onevcat`，自动执行脚本：
+   - `/Users/onevcat/.openclaw/workspace/Tools/ensure-repo-access.sh <owner/repo> <agent-login> push`
+   然后重试权限检查与评论流程。
+7. 使用 `gh` 评论多行文本时，不要在命令里直接写 `\n`，改用 **heredoc** 或 **@file**。
+8. 评论正文末尾包含 traceId 引用行，格式：
    - `> traceId: xxxxxx`
-7. 若评论失败（权限/认证/API 错误），必须返回结构化错误。
+9. 若评论失败（权限/认证/API 错误），必须返回结构化错误。
 
 ---
 

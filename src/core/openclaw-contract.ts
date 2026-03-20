@@ -34,6 +34,7 @@ export function buildAgentInstruction(
   callback: { url: string; token: string }
 ): string {
   const target = safeParseTargetRef(event.reply.targetRef);
+  const ghLoginForAccess = resolveGithubLoginForAccess(agent, event.routing.mentionedAgents);
 
   return [
     `You are ${agent}.`,
@@ -56,9 +57,16 @@ export function buildAgentInstruction(
     "",
     "Recommended GitHub writeback steps:",
     target
+      ? `- Preflight access: gh repo view ${target.owner}/${target.repo} --json viewerPermission --jq .viewerPermission`
+      : "- Parse owner/repo/commentId from reply.targetRef first, then run preflight gh repo view owner/repo.",
+    "- If preflight fails and repo owner is onevcat, run auto-access script:",
+
+    "- Re-run preflight to ensure permission is ready.",
+    target
       ? `- Fetch source comment: gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId}`
-      : "- Parse owner/repo/commentId from reply.targetRef first.",
+      : "- Fetch source comment via gh api repos/<owner>/<repo>/issues/comments/<commentId>",
     "- Extract issue_url from returned JSON.",
+    "- Post issue/PR comment via heredoc/@file (no literal \\n in command), then append '> traceId: <id>'.",
 
     "",
     "After posting GitHub comment, notify MeowHook callback:",
@@ -88,4 +96,11 @@ function safeParseTargetRef(input: string): { owner: string; repo: string; comme
   } catch {
     return null;
   }
+}
+
+function resolveGithubLoginForAccess(agentId: string, mentionedAgents: string[]): string {
+  if (agentId === "main" && mentionedAgents.map((x) => x.toLowerCase()).includes("onevclaw")) {
+    return "onevclaw";
+  }
+  return agentId;
 }
