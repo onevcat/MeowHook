@@ -140,6 +140,69 @@ export class GitHubActionAdapter {
     this.installationOctokit = new Octokit({ auth: token.token });
     return this.installationOctokit;
   }
+
+  async getIssueNumberFromComment(
+    owner: string,
+    repo: string,
+    commentId: number
+  ): Promise<number | null> {
+    const octokit = await this.getFallbackOctokit();
+    if (!octokit) return null;
+    try {
+      const { data } = await octokit.issues.getComment({
+        owner,
+        repo,
+        comment_id: commentId
+      });
+      const match = data.issue_url.match(/\/issues\/(\d+)$/);
+      return match ? parseInt(match[1], 10) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async findCommentsAfter(
+    owner: string,
+    repo: string,
+    issueNumber: number,
+    since: Date
+  ): Promise<Array<{ login: string; createdAt: string }>> {
+    const octokit = await this.getFallbackOctokit();
+    if (!octokit) return [];
+    try {
+      const { data } = await octokit.issues.listComments({
+        owner,
+        repo,
+        issue_number: issueNumber,
+        since: since.toISOString(),
+        per_page: 100
+      });
+      return data.map((c) => ({
+        login: c.user?.login?.toLowerCase() ?? "",
+        createdAt: c.created_at
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  async postComment(
+    owner: string,
+    repo: string,
+    issueNumber: number,
+    body: string,
+    actor?: string
+  ): Promise<void> {
+    const octokit = (actor ? this.getAgentOctokit(actor) : null)
+      ?? await this.getFallbackOctokit();
+    if (!octokit) return;
+    await octokit.issues.createComment({
+      owner,
+      repo,
+      issue_number: issueNumber,
+      body
+    });
+  }
 }
 
 function normalizeReactionActor(input?: string): string | null {
