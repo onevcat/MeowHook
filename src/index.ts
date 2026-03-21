@@ -10,7 +10,8 @@ import { isDuplicate } from "./core/idempotency.js";
 import { checkWhitelist } from "./core/auth.js";
 import { dispatchToOpenClaw, OPENCLAW_HOOK_TIMEOUT_SECONDS } from "./core/openclaw-executor.js";
 import { notifyEscalation } from "./core/notifier.js";
-import { createJob, finalizeJob, getJob, getTimedOutJobs, markAgentDone } from "./core/job-store.js";
+import { createJob, finalizeJob, getJob, getTimedOutJobs, markAgentDone, setAgentSummary } from "./core/job-store.js";
+import { verifyWritebacks, WRITEBACK_CHECK_DELAY_MS } from "./core/writeback-verifier.js";
 import { z } from "zod";
 import { startGithubMentionPolling } from "./core/github-mention-poller.js";
 import { getPollingStatus } from "./core/polling-status.js";
@@ -34,7 +35,8 @@ const AgentCallbackSchema = z.object({
   traceId: z.string().min(1),
   agent: z.string().min(1),
   ok: z.boolean(),
-  error: z.string().optional()
+  error: z.string().optional(),
+  summary: z.string().optional()
 });
 
 app.get("/healthz", async () => ({
@@ -172,6 +174,9 @@ app.post("/callbacks/agent-status", async (request, reply) => {
 
   const payload = parsed.data;
   const job = markAgentDone(payload.traceId, payload.agent, payload.ok);
+  if (payload.summary) {
+    setAgentSummary(payload.traceId, payload.agent, payload.summary);
+  }
   if (!job) {
     logger.warn({ traceId: payload.traceId, agent: payload.agent }, "callback for unknown job");
     return reply.code(200).send({ ok: true, ignored: true });
@@ -227,7 +232,28 @@ app.post("/callbacks/agent-status", async (request, reply) => {
         "failed"
       );
     }
+
+    const doneAgents = [...job.done];
+    const summaries = new Map(job.summaries);
+    const createdAt = job.createdAt;
+    const event = job.event;
     finalizeJob(payload.traceId);
+
+    if (doneAgents.length > 0) {
+      setTimeout(() => {
+        verifyWritebacks({
+          traceId: payload.traceId,
+          event,
+          doneAgents,
+          summaries,
+          createdAt,
+          githubAction,
+          logger
+        }).catch((err) => {
+          logger.error({ traceId: payload.traceId, err }, "writeback verification failed");
+        });
+      }, WRITEBACK_CHECK_DELAY_MS);
+    }
   }
 
   return reply.code(200).send({ ok: true });

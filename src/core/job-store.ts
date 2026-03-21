@@ -1,10 +1,11 @@
 import type { CanonicalEvent } from "../types.js";
 
-interface JobState {
+export interface JobState {
   traceId: string;
   pending: Set<string>;
   done: Set<string>;
   failed: Set<string>;
+  summaries: Map<string, string>;
   event: CanonicalEvent;
   workingReactionId: number | null;
   workingReactionActor: string | null;
@@ -28,6 +29,7 @@ export function createJob(
     pending: new Set(agents),
     done: new Set(),
     failed: new Set(),
+    summaries: new Map(),
     event,
     workingReactionId,
     workingReactionActor,
@@ -53,6 +55,11 @@ export function markAgentDone(traceId: string, agent: string, ok: boolean): JobS
   }
 
   return job;
+}
+
+export function setAgentSummary(traceId: string, agent: string, summary: string): void {
+  const job = jobs.get(traceId);
+  if (job) job.summaries.set(agent, summary);
 }
 
 export function getJob(traceId: string): JobState | null {
