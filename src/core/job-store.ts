@@ -9,6 +9,7 @@ interface JobState {
   workingReactionId: number | null;
   workingReactionActor: string | null;
   createdAt: number;
+  deadlineAt: number;
 }
 
 const jobs = new Map<string, JobState>();
@@ -18,7 +19,9 @@ export function createJob(
   agents: string[],
   event: CanonicalEvent,
   workingReactionId: number | null,
-  workingReactionActor: string | null
+  workingReactionActor: string | null,
+  timeoutSeconds: number,
+  graceSeconds = 30
 ): void {
   jobs.set(traceId, {
     traceId,
@@ -28,7 +31,8 @@ export function createJob(
     event,
     workingReactionId,
     workingReactionActor,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    deadlineAt: Date.now() + (timeoutSeconds + graceSeconds) * 1000
   });
 
   sweepOldJobs();
@@ -57,6 +61,16 @@ export function getJob(traceId: string): JobState | null {
 
 export function finalizeJob(traceId: string): void {
   jobs.delete(traceId);
+}
+
+export function getTimedOutJobs(now = Date.now()): JobState[] {
+  const timedOut: JobState[] = [];
+  for (const job of jobs.values()) {
+    if (job.pending.size > 0 && now >= job.deadlineAt) {
+      timedOut.push(job);
+    }
+  }
+  return timedOut;
 }
 
 function sweepOldJobs(): void {

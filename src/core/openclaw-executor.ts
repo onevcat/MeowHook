@@ -6,6 +6,8 @@ import {
   buildAgentInstruction
 } from "./openclaw-contract.js";
 
+export const OPENCLAW_HOOK_TIMEOUT_SECONDS = 1200;
+
 export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEvent): Promise<ExecutionResult> {
   const errors: Array<{ agent: string; error: string }> = [];
   const succeededAgents: string[] = [];
@@ -40,14 +42,21 @@ async function invokeAgent(
         ...event,
         routing: { ...event.routing, userPrompt }
       },
-      agent,
-      { url: config.agentCallbackUrl, token: config.agentCallbackToken }
+      agent
     ),
     name: `MeowHook-GitHub-${agent}`,
     agentId: agent,
     wakeMode: "now",
     deliver: false,
-    timeoutSeconds: 180,
+    timeoutSeconds: OPENCLAW_HOOK_TIMEOUT_SECONDS,
+    callback: {
+      url: config.agentCallbackUrl,
+      token: config.agentCallbackToken,
+      body: {
+        traceId: event.traceId,
+        agent
+      }
+    },
     context: {
       traceId: event.traceId,
       reply: event.reply,
