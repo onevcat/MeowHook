@@ -8,6 +8,11 @@ export const OpenClawHookRequestSchema = z.object({
   wakeMode: z.enum(["now", "next-heartbeat"]).default("now"),
   deliver: z.boolean().default(false),
   timeoutSeconds: z.number().int().positive().max(1800),
+  callback: z.object({
+    url: z.string().url(),
+    token: z.string().min(1),
+    body: z.record(z.unknown()).optional()
+  }).optional(),
   context: z.object({
     traceId: z.string().min(1),
     reply: z.object({
@@ -30,8 +35,7 @@ export const OpenClawHookAcceptedSchema = z.object({
 
 export function buildAgentInstruction(
   event: CanonicalEvent,
-  agent: string,
-  callback: { url: string; token: string }
+  agent: string
 ): string {
   const target = safeParseTargetRef(event.reply.targetRef);
   const ghLoginForAccess = resolveGithubLoginForAccess(agent, event.routing.mentionedAgents);
@@ -76,9 +80,7 @@ export function buildAgentInstruction(
     "- Post issue/PR comment via heredoc/@file (no literal \\n in command), then append '> traceId: <id>'.",
 
     "",
-    "After posting GitHub comment, notify MeowHook callback:",
-    `- Success callback: curl -sS -X POST '${callback.url}' -H 'content-type: application/json' -H 'x-meowhook-callback-token: ${callback.token}' -d '{\"traceId\":\"${event.traceId}\",\"agent\":\"${agent}\",\"ok\":true}'`,
-    `- Failure callback: curl -sS -X POST '${callback.url}' -H 'content-type: application/json' -H 'x-meowhook-callback-token: ${callback.token}' -d '{\"traceId\":\"${event.traceId}\",\"agent\":\"${agent}\",\"ok\":false,\"error\":\"<reason>\"}'`,
+    "MeowHook callback is handled by platform-level hook callback (no manual curl callback required).",
     "",
     "Webhook context (JSON):",
     JSON.stringify(

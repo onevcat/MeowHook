@@ -8,9 +8,9 @@ import { GitHubSourceAdapter } from "./adapters/github-source.js";
 import { GitHubActionAdapter } from "./adapters/github-action.js";
 import { isDuplicate } from "./core/idempotency.js";
 import { checkWhitelist } from "./core/auth.js";
-import { dispatchToOpenClaw } from "./core/openclaw-executor.js";
+import { dispatchToOpenClaw, OPENCLAW_HOOK_TIMEOUT_SECONDS } from "./core/openclaw-executor.js";
 import { notifyEscalation } from "./core/notifier.js";
-import { createJob, finalizeJob, getJob, markAgentDone } from "./core/job-store.js";
+import { createJob, finalizeJob, getJob, getTimedOutJobs, markAgentDone } from "./core/job-store.js";
 import { z } from "zod";
 import { startGithubMentionPolling } from "./core/github-mention-poller.js";
 import { getPollingStatus } from "./core/polling-status.js";
@@ -138,7 +138,14 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     );
   }
 
-  createJob(event.traceId, result.succeededAgents, event, workingReactionId, reactionActor);
+  createJob(
+    event.traceId,
+    result.succeededAgents,
+    event,
+    workingReactionId,
+    reactionActor,
+    OPENCLAW_HOOK_TIMEOUT_SECONDS
+  );
 
   logger.info({
     traceId: event.traceId,
@@ -226,6 +233,12 @@ app.post("/callbacks/agent-status", async (request, reply) => {
   return reply.code(200).send({ ok: true });
 });
 
+const watchdog = setInterval(() => {
+  void handleTimedOutJobs();
+}, 15_000);
+
+watchdog.unref();
+
 app.listen({ host: config.host, port: config.port })
   .then(() => {
     logger.info({ host: config.host, port: config.port }, "MeowHook started");
@@ -248,6 +261,57 @@ function resolveReactionActor(event: { routing: { targetAgents: string[]; mentio
     if (hasOnevclawMention) return "onevclaw";
   }
   return firstTarget;
+}
+
+async function handleTimedOutJobs(): Promise<void> {
+  const timedOut = getTimedOutJobs();
+  for (const job of timedOut) {
+    logger.error(
+      {
+        traceId: job.traceId,
+        pending: [...job.pending],
+        done: [...job.done],
+        failed: [...job.failed],
+        deadlineAt: new Date(job.deadlineAt).toISOString()
+      },
+      "job timed out waiting for agent callbacks"
+    );
+
+    if (job.workingReactionId) {
+      const workingReactionId = job.workingReactionId;
+      await safeReaction(
+        () => githubAction.clearReaction(job.event, workingReactionId, job.workingReactionActor ?? undefined),
+        logger,
+        job.traceId,
+        "clear-working"
+      );
+    }
+
+    await safeReaction(
+      () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
+      logger,
+      job.traceId,
+      "failed"
+    );
+
+    await notifyEscalation(
+      config,
+      "MeowHook: callback timeout watchdog",
+      JSON.stringify(
+        {
+          traceId: job.traceId,
+          pendingAgents: [...job.pending],
+          doneAgents: [...job.done],
+          failedAgents: [...job.failed],
+          deadlineAt: new Date(job.deadlineAt).toISOString()
+        },
+        null,
+        2
+      )
+    );
+
+    finalizeJob(job.traceId);
+  }
 }
 
 function buildSemanticEventKey(event: {
