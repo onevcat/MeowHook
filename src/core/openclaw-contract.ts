@@ -73,11 +73,15 @@ export function buildAgentInstruction(
       ? `  ${REPO_ACCESS_SCRIPT} ${target.owner}/${target.repo} ${ghLoginForAccess} push`
       : "  ${REPO_ACCESS_SCRIPT} <owner/repo> <agent-login> push",
     "- Re-run preflight to ensure permission is ready.",
+    "- Extract issue/PR number from source comment (works for both issues and PRs):",
     target
-      ? `- Fetch source comment: gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId}`
-      : "- Fetch source comment via gh api repos/<owner>/<repo>/issues/comments/<commentId>",
-    "- Extract issue_url from returned JSON.",
-    "- Post issue/PR comment via heredoc/@file (no literal \\n in command), then append '> traceId: <id>'.",
+      ? `  ISSUE_NUM=$(gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId} --jq '.issue_url | split("/") | last')`
+      : "  ISSUE_NUM=$(gh api repos/<owner>/<repo>/issues/comments/<commentId> --jq '.issue_url | split(\"/\") | last')",
+    "- Write reply to /tmp/mh-reply.md (append '> traceId: <id>' at the end), then post:",
+    target
+      ? `  gh issue comment "$ISSUE_NUM" --repo ${target.owner}/${target.repo} --body-file /tmp/mh-reply.md`
+      : '  gh issue comment "$ISSUE_NUM" --repo <owner>/<repo> --body-file /tmp/mh-reply.md',
+    "  Note: gh issue comment works for both issues and PRs — no need to distinguish.",
 
     "",
     "MeowHook callback is handled by platform-level hook callback (no manual curl callback required).",
