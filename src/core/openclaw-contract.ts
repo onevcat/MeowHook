@@ -70,8 +70,8 @@ export function buildAgentInstruction(
       : "- Parse owner/repo/commentId from reply.targetRef first, then run preflight gh repo view owner/repo.",
     "- If preflight fails and repo owner is onevcat, run auto-access script:",
     target
-      ? `  /Users/onevcat/.openclaw/workspace/Tools/ensure-repo-access.sh ${target.owner}/${target.repo} ${ghLoginForAccess} push`
-      : "  /Users/onevcat/.openclaw/workspace/Tools/ensure-repo-access.sh <owner/repo> <agent-login> push",
+      ? `  /Users/onevcat/.openclaw/workspace/skills-shared/repo-access/scripts/ensure-repo-access.sh ${target.owner}/${target.repo} ${ghLoginForAccess} push`
+      : "  /Users/onevcat/.openclaw/workspace/skills-shared/repo-access/scripts/ensure-repo-access.sh <owner/repo> <agent-login> push",
     "- Re-run preflight to ensure permission is ready.",
     "- Extract issue/PR number from source comment (works for both issues and PRs):",
     target

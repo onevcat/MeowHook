@@ -75,7 +75,7 @@ GITHUB_WEBHOOK_SECRET="$(cat ~/.openclaw/secrets/meowhook.key)" npm run smoke:lo
 当 agent 无私有仓权限且 owner 为 `onevcat` 时，使用：
 
 ```bash
-/Users/onevcat/.openclaw/workspace/Tools/ensure-repo-access.sh <owner/repo> <agent-login> push
+/Users/onevcat/.openclaw/workspace/skills-shared/repo-access/scripts/ensure-repo-access.sh <owner/repo> <agent-login> push
 ```
 
 脚本会自动：
