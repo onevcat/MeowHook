@@ -12,6 +12,7 @@ import { dispatchToOpenClaw, OPENCLAW_HOOK_TIMEOUT_SECONDS } from "./core/opencl
 import { notifyEscalation } from "./core/notifier.js";
 import { createJob, finalizeJob, getJob, getTimedOutJobs, markAgentDone, setAgentSummary } from "./core/job-store.js";
 import { verifyWritebacks, WRITEBACK_CHECK_DELAY_MS } from "./core/writeback-verifier.js";
+import { decideRouting } from "./core/routing.js";
 import { z } from "zod";
 import { startGithubMentionPolling } from "./core/github-mention-poller.js";
 import { getPollingStatus } from "./core/polling-status.js";
@@ -97,9 +98,14 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     return reply.code(200).send({ ok: true, denied: true });
   }
 
-  if (!event.routing.targetAgents.length || !event.routing.userPrompt) {
+  const routing = decideRouting(event);
+  if (routing.action === "silent_ignore") {
+    logger.info({ traceId: event.traceId, actor: event.actor.login, reason: routing.reason }, "silently ignored");
+    return reply.code(200).send({ ok: true, ignored: true });
+  }
+  if (routing.action === "mark_invalid") {
     await safeReaction(() => githubAction.markInvalid(event), logger, event.traceId, "invalid");
-    logger.info({ traceId: event.traceId, actor: event.actor.login }, "invalid request: no target agent or empty prompt");
+    logger.info({ traceId: event.traceId, actor: event.actor.login, reason: routing.reason }, "marked invalid");
     return reply.code(200).send({ ok: true, ignored: true });
   }
 
