@@ -46,8 +46,6 @@ async function invokeAgent(
     agentId: agent,
     wakeMode: "now",
     deliver: false,
-    model: config.openclawHookModel,
-    fallbacks: [],
     timeoutSeconds: config.openclawHookTimeoutSeconds,
     callback: {
       url: config.agentCallbackUrl,
