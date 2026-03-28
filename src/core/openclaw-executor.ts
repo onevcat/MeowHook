@@ -6,8 +6,6 @@ import {
   buildAgentInstruction
 } from "./openclaw-contract.js";
 
-export const OPENCLAW_HOOK_TIMEOUT_SECONDS = 1200;
-
 export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEvent): Promise<ExecutionResult> {
   const errors: Array<{ agent: string; error: string }> = [];
   const succeededAgents: string[] = [];
@@ -48,7 +46,9 @@ async function invokeAgent(
     agentId: agent,
     wakeMode: "now",
     deliver: false,
-    timeoutSeconds: OPENCLAW_HOOK_TIMEOUT_SECONDS,
+    model: config.openclawHookModel,
+    fallbacks: [],
+    timeoutSeconds: config.openclawHookTimeoutSeconds,
     callback: {
       url: config.agentCallbackUrl,
       token: config.agentCallbackToken,

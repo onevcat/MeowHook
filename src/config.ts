@@ -36,6 +36,8 @@ const EnvSchema = z.object({
 
   OPENCLAW_HOOK_URL: z.string().url(),
   OPENCLAW_HOOK_TOKEN: z.string().min(1),
+  OPENCLAW_HOOK_MODEL: z.string().default("openai-codex/gpt-5.4"),
+  OPENCLAW_HOOK_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(1800).default(1800),
 
   AGENT_CALLBACK_URL: z.string().url().default("http://127.0.0.1:4310/callbacks/agent-status"),
   AGENT_CALLBACK_TOKEN: z.string().min(1),
@@ -86,6 +88,8 @@ export function loadConfig() {
 
     openclawHookUrl: env.OPENCLAW_HOOK_URL,
     openclawHookToken: env.OPENCLAW_HOOK_TOKEN,
+    openclawHookModel: env.OPENCLAW_HOOK_MODEL,
+    openclawHookTimeoutSeconds: env.OPENCLAW_HOOK_TIMEOUT_SECONDS,
 
     agentCallbackUrl: env.AGENT_CALLBACK_URL,
     agentCallbackToken: env.AGENT_CALLBACK_TOKEN,
