@@ -8,7 +8,7 @@ import { GitHubSourceAdapter } from "./adapters/github-source.js";
 import { GitHubActionAdapter } from "./adapters/github-action.js";
 import { isDuplicate } from "./core/idempotency.js";
 import { checkWhitelist } from "./core/auth.js";
-import { dispatchToOpenClaw, OPENCLAW_HOOK_TIMEOUT_SECONDS } from "./core/openclaw-executor.js";
+import { dispatchToOpenClaw } from "./core/openclaw-executor.js";
 import { notifyEscalation } from "./core/notifier.js";
 import { createJob, finalizeJob, getJob, getTimedOutJobs, markAgentDone, setAgentSummary } from "./core/job-store.js";
 import { verifyWritebacks, WRITEBACK_CHECK_DELAY_MS } from "./core/writeback-verifier.js";
@@ -152,7 +152,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     event,
     workingReactionId,
     reactionActor,
-    OPENCLAW_HOOK_TIMEOUT_SECONDS
+    config.openclawHookTimeoutSeconds
   );
 
   logger.info({
