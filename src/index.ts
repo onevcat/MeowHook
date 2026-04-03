@@ -31,6 +31,8 @@ await app.register(sensible);
 
 const githubSource = new GitHubSourceAdapter(config);
 const githubAction = new GitHubActionAdapter(config);
+const activeCiAutofixKeys = new Set<string>();
+const traceToCiAutofixKey = new Map<string, string>();
 
 const AgentCallbackSchema = z.object({
   traceId: z.string().min(1),
@@ -82,8 +84,11 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
   }
 
   const auth = checkWhitelist(event.actor.login, config.allowedGithubUsers);
-  if (!auth.allowed) {
-    if (config.denyMode === "reaction") {
+  const ciAutofixTarget = parseCiAutofixTarget(event.reply.targetRef);
+  const isAgentCiAutofixEvent = Boolean(ciAutofixTarget && event.routing.targetAgents.length > 0);
+
+  if (!auth.allowed && !isAgentCiAutofixEvent) {
+    if (config.denyMode === "reaction" && hasCommentTarget(event.reply.targetRef)) {
       await safeReaction(() => githubAction.markDenied(event), logger, event.traceId, "denied");
     }
 
@@ -99,22 +104,34 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
   }
 
   const routing = decideRouting(event);
+  if (ciAutofixTarget) {
+    const ciKey = buildCiAutofixKey(ciAutofixTarget, event.routing.targetAgents[0] ?? "unknown");
+    if (activeCiAutofixKeys.has(ciKey)) {
+      logger.info({ traceId: event.traceId, ciKey }, "ci autofix skipped because same target is already running");
+      return reply.code(200).send({ ok: true, ignored: true, busy: true });
+    }
+  }
   if (routing.action === "silent_ignore") {
     logger.info({ traceId: event.traceId, actor: event.actor.login, reason: routing.reason }, "silently ignored");
     return reply.code(200).send({ ok: true, ignored: true });
   }
   if (routing.action === "mark_invalid") {
-    await safeReaction(() => githubAction.markInvalid(event), logger, event.traceId, "invalid");
+    if (hasCommentTarget(event.reply.targetRef)) {
+      await safeReaction(() => githubAction.markInvalid(event), logger, event.traceId, "invalid");
+    }
     logger.info({ traceId: event.traceId, actor: event.actor.login, reason: routing.reason }, "marked invalid");
     return reply.code(200).send({ ok: true, ignored: true });
   }
 
   const reactionActor = resolveReactionActor(event);
-  const workingReactionId = await safeWorkingReaction(
-    () => githubAction.markWorking(event, reactionActor ?? undefined),
-    logger,
-    event.traceId
-  );
+  const canReact = hasCommentTarget(event.reply.targetRef);
+  const workingReactionId = canReact
+    ? await safeWorkingReaction(
+      () => githubAction.markWorking(event, reactionActor ?? undefined),
+      logger,
+      event.traceId
+    )
+    : null;
 
   const result = await dispatchToOpenClaw(config, event);
   if (!result.accepted) {
@@ -126,7 +143,9 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
         "clear-working"
       );
     }
-    await safeReaction(() => githubAction.markFailed(event, reactionActor ?? undefined), logger, event.traceId, "failed");
+    if (canReact) {
+      await safeReaction(() => githubAction.markFailed(event, reactionActor ?? undefined), logger, event.traceId, "failed");
+    }
 
     await notifyEscalation(
       config,
@@ -154,6 +173,12 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     reactionActor,
     config.openclawHookTimeoutSeconds
   );
+
+  if (ciAutofixTarget) {
+    const ciKey = buildCiAutofixKey(ciAutofixTarget, event.routing.targetAgents[0] ?? "unknown");
+    activeCiAutofixKeys.add(ciKey);
+    traceToCiAutofixKey.set(event.traceId, ciKey);
+  }
 
   logger.info({
     traceId: event.traceId,
@@ -223,26 +248,30 @@ app.post("/callbacks/agent-status", async (request, reply) => {
       );
     }
 
-    if (job.failed.size === 0) {
-      await safeReaction(
-        () => githubAction.markDone(job.event, job.workingReactionActor ?? undefined),
-        logger,
-        payload.traceId,
-        "done"
-      );
-    } else {
-      await safeReaction(
-        () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
-        logger,
-        payload.traceId,
-        "failed"
-      );
+    const canReact = hasCommentTarget(job.event.reply.targetRef);
+    if (canReact) {
+      if (job.failed.size === 0) {
+        await safeReaction(
+          () => githubAction.markDone(job.event, job.workingReactionActor ?? undefined),
+          logger,
+          payload.traceId,
+          "done"
+        );
+      } else {
+        await safeReaction(
+          () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
+          logger,
+          payload.traceId,
+          "failed"
+        );
+      }
     }
 
     const doneAgents = [...job.done];
     const summaries = new Map(job.summaries);
     const createdAt = job.createdAt;
     const event = job.event;
+    releaseCiAutofixLock(payload.traceId);
     finalizeJob(payload.traceId);
 
     if (doneAgents.length > 0) {
@@ -282,16 +311,15 @@ app.listen({ host: config.host, port: config.port })
   });
 
 function isSupportedEvent(eventType: string): boolean {
-  return eventType === "issue_comment.created" || eventType === "pull_request_review_comment.created";
+  return eventType === "issue_comment.created"
+    || eventType === "pull_request_review_comment.created"
+    || eventType === "workflow_run.completed";
 }
 
 function resolveReactionActor(event: { routing: { targetAgents: string[]; mentionedAgents: string[] } }): string | null {
   const firstTarget = event.routing.targetAgents[0];
   if (!firstTarget) return null;
-  if (firstTarget === "main") {
-    const hasOnevclawMention = event.routing.mentionedAgents.map((x) => x.toLowerCase()).includes("onevclaw");
-    if (hasOnevclawMention) return "onevclaw";
-  }
+  if (firstTarget === "main") return "onevclaw";
   return firstTarget;
 }
 
@@ -319,12 +347,14 @@ async function handleTimedOutJobs(): Promise<void> {
       );
     }
 
-    await safeReaction(
-      () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
-      logger,
-      job.traceId,
-      "failed"
-    );
+    if (hasCommentTarget(job.event.reply.targetRef)) {
+      await safeReaction(
+        () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
+        logger,
+        job.traceId,
+        "failed"
+      );
+    }
 
     await notifyEscalation(
       config,
@@ -342,6 +372,7 @@ async function handleTimedOutJobs(): Promise<void> {
       )
     );
 
+    releaseCiAutofixLock(job.traceId);
     finalizeJob(job.traceId);
   }
 }
@@ -353,8 +384,27 @@ function buildSemanticEventKey(event: {
   reply: { targetRef: string };
 }): string | null {
   try {
-    const target = JSON.parse(event.reply.targetRef) as { owner?: string; repo?: string; commentId?: number };
-    if (!target.owner || !target.repo || typeof target.commentId !== "number") return null;
+    const target = JSON.parse(event.reply.targetRef) as {
+      owner?: string;
+      repo?: string;
+      commentId?: number;
+      workflowRunId?: number;
+      ciAutofix?: boolean;
+    };
+
+    if (!target.owner || !target.repo) return null;
+
+    if (target.ciAutofix && typeof target.workflowRunId === "number") {
+      return [
+        event.source.platform,
+        event.source.eventType,
+        target.owner,
+        target.repo,
+        `run-${target.workflowRunId}`
+      ].join(":");
+    }
+
+    if (typeof target.commentId !== "number") return null;
     return [
       event.source.platform,
       event.source.eventType,
@@ -367,6 +417,58 @@ function buildSemanticEventKey(event: {
   } catch {
     return null;
   }
+}
+
+function hasCommentTarget(targetRef: string): boolean {
+  try {
+    const parsed = JSON.parse(targetRef) as { commentId?: number };
+    return typeof parsed.commentId === "number" && parsed.commentId > 0;
+  } catch {
+    return false;
+  }
+}
+
+function parseCiAutofixTarget(targetRef: string): {
+  owner: string;
+  repo: string;
+  workflowRunId: number;
+  headBranch: string;
+  ciAutofix: true;
+} | null {
+  try {
+    const parsed = JSON.parse(targetRef) as {
+      owner?: string;
+      repo?: string;
+      workflowRunId?: number;
+      headBranch?: string;
+      ciAutofix?: boolean;
+    };
+    if (!parsed.ciAutofix) return null;
+    if (!parsed.owner || !parsed.repo || typeof parsed.workflowRunId !== "number") return null;
+    return {
+      owner: parsed.owner,
+      repo: parsed.repo,
+      workflowRunId: parsed.workflowRunId,
+      headBranch: parsed.headBranch ?? "",
+      ciAutofix: true
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildCiAutofixKey(
+  target: { owner: string; repo: string; workflowRunId: number; headBranch: string },
+  agentId: string
+): string {
+  return `${target.owner}/${target.repo}:${target.headBranch}:${agentId}`;
+}
+
+function releaseCiAutofixLock(traceId: string): void {
+  const key = traceToCiAutofixKey.get(traceId);
+  if (!key) return;
+  activeCiAutofixKeys.delete(key);
+  traceToCiAutofixKey.delete(traceId);
 }
 
 async function safeReaction(

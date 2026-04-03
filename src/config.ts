@@ -34,9 +34,14 @@ const EnvSchema = z.object({
   GITHUB_MENTION_MATCH_WINDOW_SECONDS: z.coerce.number().int().positive().default(600),
   GITHUB_MENTION_ACCOUNTS: z.string().default("onevtail,onevpaw,onevclaw"),
 
+  CI_AUTOFIX_ENABLED: z.string().default("true").transform((v) => v === "true"),
+  CI_AUTOFIX_REPO_ALLOWLIST: z.string().default(""),
+  CI_AUTOFIX_BRANCH_ALLOW_REGEX: z.string().optional(),
+  CI_AUTOFIX_MAX_ROUNDS: z.coerce.number().int().positive().max(5).default(3),
+
   OPENCLAW_HOOK_URL: z.string().url(),
   OPENCLAW_HOOK_TOKEN: z.string().min(1),
-  OPENCLAW_HOOK_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(1800).default(1800),
+  OPENCLAW_HOOK_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(3600).default(3600),
 
   AGENT_CALLBACK_URL: z.string().url().default("http://127.0.0.1:4310/callbacks/agent-status"),
   AGENT_CALLBACK_TOKEN: z.string().min(1),
@@ -85,6 +90,11 @@ export function loadConfig() {
     githubMentionMatchWindowSeconds: env.GITHUB_MENTION_MATCH_WINDOW_SECONDS,
     githubMentionAccounts: splitCsv(env.GITHUB_MENTION_ACCOUNTS),
 
+    ciAutofixEnabled: env.CI_AUTOFIX_ENABLED,
+    ciAutofixRepoAllowlist: splitCsv(env.CI_AUTOFIX_REPO_ALLOWLIST),
+    ciAutofixBranchAllowRegex: parseRegex(env.CI_AUTOFIX_BRANCH_ALLOW_REGEX),
+    ciAutofixMaxRounds: env.CI_AUTOFIX_MAX_ROUNDS,
+
     openclawHookUrl: env.OPENCLAW_HOOK_URL,
     openclawHookToken: env.OPENCLAW_HOOK_TOKEN,
     openclawHookTimeoutSeconds: env.OPENCLAW_HOOK_TIMEOUT_SECONDS,
@@ -108,4 +118,9 @@ function normalizePrivateKey(value?: string): string | undefined {
   if (!value) return undefined;
   // Support env escaped newlines
   return value.includes("\\n") ? value.replace(/\\n/g, "\n") : value;
+}
+
+function parseRegex(value?: string): RegExp | undefined {
+  if (!value) return undefined;
+  return new RegExp(value);
 }
