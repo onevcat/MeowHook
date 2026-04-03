@@ -7,7 +7,7 @@ export const OpenClawHookRequestSchema = z.object({
   agentId: z.string().min(1),
   wakeMode: z.enum(["now", "next-heartbeat"]).default("now"),
   deliver: z.boolean().default(false),
-  timeoutSeconds: z.number().int().positive().max(1800),
+  timeoutSeconds: z.number().int().positive().max(3600),
   callback: z.object({
     url: z.string().url(),
     token: z.string().min(1),
@@ -33,12 +33,31 @@ export const OpenClawHookAcceptedSchema = z.object({
   error: z.string().optional()
 });
 
+type CommentTarget = { owner: string; repo: string; commentId: number };
+type CiAutofixTarget = {
+  owner: string;
+  repo: string;
+  workflowRunId: number;
+  workflowUrl: string;
+  headBranch: string;
+  headSha: string;
+  pullRequestNumbers: number[];
+  maxRounds: number;
+  ciAutofix: true;
+};
+
 export function buildAgentInstruction(
   event: CanonicalEvent,
   agent: string
 ): string {
-  const target = safeParseTargetRef(event.reply.targetRef);
+  const parsedTarget = parseTargetRef(event.reply.targetRef);
   const ghLoginForAccess = resolveGithubLoginForAccess(agent, event.routing.mentionedAgents);
+
+  if (parsedTarget?.kind === "ci-autofix") {
+    return buildCiAutofixInstruction(event, parsedTarget.value, ghLoginForAccess, agent);
+  }
+
+  const target = parsedTarget?.kind === "comment" ? parsedTarget.value : null;
 
   return [
     `You are ${agent}.`,
@@ -101,11 +120,116 @@ export function buildAgentInstruction(
   ].join("\n");
 }
 
-function safeParseTargetRef(input: string): { owner: string; repo: string; commentId: number } | null {
+function buildCiAutofixInstruction(
+  event: CanonicalEvent,
+  target: CiAutofixTarget,
+  ghLoginForAccess: string,
+  agent: string
+): string {
+  const pullRequests = target.pullRequestNumbers.length > 0
+    ? target.pullRequestNumbers.map((n) => `#${n}`).join(", ")
+    : "(none)";
+
+  return [
+    `You are ${agent}.`,
+    "Task source: GitHub workflow_run webhook (CI auto-fix mode)",
+    `TraceId: ${event.traceId}`,
+    `Trigger actor: @${event.actor.login}`,
+    `Prompt: ${event.routing.userPrompt}`,
+    "",
+    "CI target:",
+    `- repo: ${target.owner}/${target.repo}`,
+    `- workflow_run_id: ${target.workflowRunId}`,
+    `- workflow_url: ${target.workflowUrl}`,
+    `- branch: ${target.headBranch}`,
+    `- head_sha: ${target.headSha}`,
+    `- related_prs: ${pullRequests}`,
+    `- max_rounds: ${target.maxRounds}`,
+    "",
+    "Execution contract:",
+    `1) You MUST use GitHub identity '${ghLoginForAccess}' for all writes.`,
+    `2) Before any write, run: gh auth switch --user ${ghLoginForAccess} && gh api user --jq .login`,
+    `   If result is not exactly '${ghLoginForAccess}', STOP and report failure clearly.`,
+    "3) Diagnose failure using gh run logs first, then apply the smallest safe fix.",
+    "4) Push fix commits to the SAME branch, then wait for the next CI result.",
+    "5) Retry up to max_rounds. Stop early if fixed or if there is no meaningful progress.",
+    "6) Never force-push unless absolutely required and explicitly justified.",
+    "7) Do not ask MeowHook to comment for you; callback is automatic.",
+    "8) If exhausted, report root cause, what was tried, and the exact blocker.",
+    "",
+    "Recommended command sequence:",
+    `- gh repo view ${target.owner}/${target.repo} --json viewerPermission --jq .viewerPermission`,
+    "- If permission missing and owner is onevcat, run ensure-repo-access script then retry preflight.",
+    `- Inspect failed run: gh run view ${target.workflowRunId} --repo ${target.owner}/${target.repo} --log-failed`,
+    `- Ensure local branch matches target branch '${target.headBranch}', make fix, commit, push.`,
+    `- Observe next run status with gh run list/view and continue until success or max_rounds reached.`,
+    "",
+    "MeowHook callback is handled by platform-level hook callback (no manual curl callback required).",
+    "",
+    "Webhook context (JSON):",
+    JSON.stringify(
+      {
+        source: event.source,
+        actor: event.actor,
+        routing: event.routing,
+        reply: event.reply,
+        rawPayload: event.raw.payload
+      },
+      null,
+      2
+    )
+  ].join("\n");
+}
+
+function parseTargetRef(input: string):
+  | { kind: "comment"; value: CommentTarget }
+  | { kind: "ci-autofix"; value: CiAutofixTarget }
+  | null {
   try {
-    const parsed = JSON.parse(input) as { owner?: string; repo?: string; commentId?: number };
-    if (!parsed.owner || !parsed.repo || typeof parsed.commentId !== "number") return null;
-    return { owner: parsed.owner, repo: parsed.repo, commentId: parsed.commentId };
+    const parsed = JSON.parse(input) as {
+      owner?: string;
+      repo?: string;
+      commentId?: number;
+      workflowRunId?: number;
+      workflowUrl?: string;
+      headBranch?: string;
+      headSha?: string;
+      pullRequestNumbers?: number[];
+      maxRounds?: number;
+      ciAutofix?: boolean;
+    };
+
+    if (!parsed.owner || !parsed.repo) return null;
+
+    if (parsed.ciAutofix) {
+      if (typeof parsed.workflowRunId !== "number") return null;
+      return {
+        kind: "ci-autofix",
+        value: {
+          owner: parsed.owner,
+          repo: parsed.repo,
+          workflowRunId: parsed.workflowRunId,
+          workflowUrl: parsed.workflowUrl ?? "",
+          headBranch: parsed.headBranch ?? "",
+          headSha: parsed.headSha ?? "",
+          pullRequestNumbers: Array.isArray(parsed.pullRequestNumbers)
+            ? parsed.pullRequestNumbers.filter((n): n is number => typeof n === "number")
+            : [],
+          maxRounds: typeof parsed.maxRounds === "number" && parsed.maxRounds > 0 ? parsed.maxRounds : 3,
+          ciAutofix: true
+        }
+      };
+    }
+
+    if (typeof parsed.commentId !== "number") return null;
+    return {
+      kind: "comment",
+      value: {
+        owner: parsed.owner,
+        repo: parsed.repo,
+        commentId: parsed.commentId
+      }
+    };
   } catch {
     return null;
   }
@@ -115,5 +239,6 @@ function resolveGithubLoginForAccess(agentId: string, mentionedAgents: string[])
   if (agentId === "main" && mentionedAgents.map((x) => x.toLowerCase()).includes("onevclaw")) {
     return "onevclaw";
   }
+  if (agentId === "main") return "onevclaw";
   return agentId;
 }
