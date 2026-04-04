@@ -47,9 +47,15 @@ type CiAutofixTarget = {
   ciAutofix: true;
 };
 
+type DiagnosticFooterContext = {
+  executionAgentId: string;
+  sessionKey: string;
+};
+
 export function buildAgentInstruction(
   event: CanonicalEvent,
-  logicalAgentId: string
+  logicalAgentId: string,
+  diagnostics?: DiagnosticFooterContext
 ): string {
   const parsedTarget = parseTargetRef(event.reply.targetRef);
   const ghLoginForAccess = resolveGithubLoginForAccess(logicalAgentId, event.routing.mentionedAgents);
@@ -77,12 +83,19 @@ export function buildAgentInstruction(
     `   gh auth switch --user ${ghLoginForAccess} && gh api user --jq .login`,
     `   If result is not exactly '${ghLoginForAccess}', STOP and report failure via callback (do not post as another user).`,
     "4) Use ONLY reply.targetRef as the writeback target.",
-    "5) Format traceId as a quote line at the end, e.g. '> traceId: <id>'.",
-    "6) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
-    "7) Do not ask MeowHook to post comments on your behalf.",
-    "8) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",
-    "9) For local repo work: first look under ~/Projects/<repo>. If not found locally, clone it before operating.",
-    "10) It is STRICTLY FORBIDDEN to post with account onevcat for this automation path unless expected identity is onevcat.",
+    "5) Append a diagnostics footer at the very end of the GitHub comment.",
+    "6) The diagnostics footer MUST use quote lines and include these exact lines:",
+    `   > traceId: ${event.traceId}`,
+    `   > logicalAgent: ${logicalAgentId}`,
+    `   > executionAgent: ${diagnostics?.executionAgentId ?? logicalAgentId}`,
+    `   > hookSession: ${diagnostics?.sessionKey ?? "hook:meowhook"}`,
+    "   > runtimeModel: <current-session-model-or-unknown>",
+    "7) To fill runtimeModel, call `session_status` on the current session if available. If you cannot determine it confidently, write `unknown` instead of guessing.",
+    "8) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
+    "9) Do not ask MeowHook to post comments on your behalf.",
+    "10) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",
+    "11) For local repo work: first look under ~/Projects/<repo>. If not found locally, clone it before operating.",
+    "12) It is STRICTLY FORBIDDEN to post with account onevcat for this automation path unless expected identity is onevcat.",
     "",
     "Recommended GitHub writeback steps:",
     target
@@ -97,7 +110,7 @@ export function buildAgentInstruction(
     target
       ? `  ISSUE_NUM=$(gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId} --jq '.issue_url | split("/") | last')`
       : "  ISSUE_NUM=$(gh api repos/<owner>/<repo>/issues/comments/<commentId> --jq '.issue_url | split(\"/\") | last')",
-    "- Write reply to /tmp/mh-reply.md (append '> traceId: <id>' at the end), then post:",
+    "- Write reply to /tmp/mh-reply.md, then append the diagnostics footer block at the end, then post:",
     target
       ? `  gh issue comment "$ISSUE_NUM" --repo ${target.owner}/${target.repo} --body-file /tmp/mh-reply.md`
       : '  gh issue comment "$ISSUE_NUM" --repo <owner>/<repo> --body-file /tmp/mh-reply.md',

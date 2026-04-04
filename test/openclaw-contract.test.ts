@@ -25,6 +25,27 @@ function makeEvent(targetRef: string): CanonicalEvent {
 }
 
 describe("buildAgentInstruction", () => {
+  test("builds diagnostic footer contract for comment writebacks", () => {
+    const targetRef = JSON.stringify({
+      owner: "onevcat",
+      repo: "MeowHook",
+      commentId: 123
+    });
+
+    const instruction = buildAgentInstruction(makeEvent(targetRef), "onevtail", {
+      executionAgentId: "claude",
+      sessionKey: "hook:meowhook:onevtail-acp"
+    });
+
+    expect(instruction).toContain("Append a diagnostics footer at the very end of the GitHub comment");
+    expect(instruction).toContain("> traceId: trace_1");
+    expect(instruction).toContain("> logicalAgent: onevtail");
+    expect(instruction).toContain("> executionAgent: claude");
+    expect(instruction).toContain("> hookSession: hook:meowhook:onevtail-acp");
+    expect(instruction).toContain("> runtimeModel: <current-session-model-or-unknown>");
+    expect(instruction).toContain("call `session_status`");
+  });
+
   test("builds CI autofix contract for workflow_run target", () => {
     const targetRef = JSON.stringify({
       owner: "onevcat",
@@ -38,7 +59,10 @@ describe("buildAgentInstruction", () => {
       ciAutofix: true
     });
 
-    const instruction = buildAgentInstruction(makeEvent(targetRef), "onevpaw");
+    const instruction = buildAgentInstruction(makeEvent(targetRef), "onevpaw", {
+      executionAgentId: "onevpaw",
+      sessionKey: "hook:meowhook"
+    });
 
     expect(instruction).toContain("CI auto-fix mode");
     expect(instruction).toContain("workflow_run_id: 9527");

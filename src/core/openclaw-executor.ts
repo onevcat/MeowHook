@@ -58,7 +58,11 @@ async function invokeAgent(
         ...event,
         routing: { ...event.routing, userPrompt }
       },
-      target.logicalAgentId
+      target.logicalAgentId,
+      {
+        executionAgentId: target.executionAgentId,
+        sessionKey: target.sessionKey ?? "hook:meowhook"
+      }
     ),
     name: `MeowHook-GitHub-${target.logicalAgentId}`,
     agentId: target.executionAgentId,
