@@ -6,11 +6,29 @@ import {
   buildAgentInstruction
 } from "./openclaw-contract.js";
 
+export interface OpenClawDispatchTarget {
+  logicalAgentId: string;
+  executionAgentId: string;
+  sessionKey?: string;
+}
+
+export function resolveOpenClawDispatchTarget(config: AppConfig, logicalAgentId: string): OpenClawDispatchTarget {
+  const executionAgentId = config.openclawAgentExecutionTargets[logicalAgentId] ?? logicalAgentId;
+  const sessionKey =
+    config.openclawAgentSessionKeys[logicalAgentId]
+    ?? (executionAgentId !== logicalAgentId ? `hook:meowhook:${logicalAgentId}` : undefined);
+  return {
+    logicalAgentId,
+    executionAgentId,
+    sessionKey
+  };
+}
+
 export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEvent): Promise<ExecutionResult> {
   const errors: Array<{ agent: string; error: string }> = [];
   const succeededAgents: string[] = [];
 
-  const agents = event.routing.targetAgents;
+  const agents = event.routing.targetAgents.map((agent) => resolveOpenClawDispatchTarget(config, agent));
   const runs = event.routing.dispatch === "sequential"
     ? runSequential(agents, (agent) => invokeAgent(config, event, agent, event.routing.userPrompt))
     : runParallel(agents, (agent) => invokeAgent(config, event, agent, event.routing.userPrompt));
@@ -31,7 +49,7 @@ export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEven
 async function invokeAgent(
   config: AppConfig,
   event: CanonicalEvent,
-  agent: string,
+  target: OpenClawDispatchTarget,
   userPrompt: string
 ): Promise<{ ok: boolean; agent: string; error?: string }> {
   const requestPayload = OpenClawHookRequestSchema.parse({
@@ -40,10 +58,11 @@ async function invokeAgent(
         ...event,
         routing: { ...event.routing, userPrompt }
       },
-      agent
+      target.logicalAgentId
     ),
-    name: `MeowHook-GitHub-${agent}`,
-    agentId: agent,
+    name: `MeowHook-GitHub-${target.logicalAgentId}`,
+    agentId: target.executionAgentId,
+    sessionKey: target.sessionKey,
     wakeMode: "now",
     deliver: false,
     timeoutSeconds: config.openclawHookTimeoutSeconds,
@@ -52,7 +71,8 @@ async function invokeAgent(
       token: config.agentCallbackToken,
       body: {
         traceId: event.traceId,
-        agent
+        agent: target.logicalAgentId,
+        executionAgentId: target.executionAgentId
       }
     },
     context: {
@@ -72,7 +92,7 @@ async function invokeAgent(
   });
 
   if (!response.ok) {
-    return { ok: false, agent, error: `openclaw_hook_http_${response.status}` };
+    return { ok: false, agent: target.logicalAgentId, error: `openclaw_hook_http_${response.status}` };
   }
 
   const rawText = await response.text();
@@ -81,27 +101,27 @@ async function invokeAgent(
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      return { ok: false, agent, error: "openclaw_hook_invalid_json" };
+      return { ok: false, agent: target.logicalAgentId, error: "openclaw_hook_invalid_json" };
     }
   }
 
   const accepted = OpenClawHookAcceptedSchema.safeParse(parsed);
   if (!accepted.success) {
-    return { ok: false, agent, error: "openclaw_hook_unexpected_response" };
+    return { ok: false, agent: target.logicalAgentId, error: "openclaw_hook_unexpected_response" };
   }
 
   if (accepted.data.error) {
-    return { ok: false, agent, error: `openclaw_hook_error_${accepted.data.error}` };
+    return { ok: false, agent: target.logicalAgentId, error: `openclaw_hook_error_${accepted.data.error}` };
   }
 
-  return { ok: true, agent };
+  return { ok: true, agent: target.logicalAgentId };
 }
 
-async function runParallel<T>(items: string[], fn: (item: string) => Promise<T>): Promise<T[]> {
+async function runParallel<T>(items: OpenClawDispatchTarget[], fn: (item: OpenClawDispatchTarget) => Promise<T>): Promise<T[]> {
   return Promise.all(items.map(fn));
 }
 
-async function runSequential<T>(items: string[], fn: (item: string) => Promise<T>): Promise<T[]> {
+async function runSequential<T>(items: OpenClawDispatchTarget[], fn: (item: OpenClawDispatchTarget) => Promise<T>): Promise<T[]> {
   const out: T[] = [];
   for (const item of items) {
     out.push(await fn(item));

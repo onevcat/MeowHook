@@ -43,3 +43,4 @@ GITHUB_WEBHOOK_SECRET=... npm run smoke:github
 - 最终评论由各 agent 自己回写（MeowHook 本身不发业务评论）
 - 可选 mention polling 模式（通过 GitHub notifications 轮询 `reason=mention`）
 - CI 自愈可通过环境变量控制：`CI_AUTOFIX_ENABLED` / `CI_AUTOFIX_REPO_ALLOWLIST` / `CI_AUTOFIX_BRANCH_ALLOW_REGEX` / `CI_AUTOFIX_MAX_ROUNDS`
+- 可选逻辑身份/执行后端拆分：通过 `OPENCLAW_AGENT_EXECUTION_TARGETS` 把某个 GitHub mention 逻辑身份映射到另一条 OpenClaw 执行路径（例如 `onevtail=claude`），并可用 `OPENCLAW_AGENT_SESSION_KEYS` 指定专用 hook session
