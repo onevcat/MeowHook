@@ -5,18 +5,53 @@ import {
   OpenClawHookRequestSchema,
   buildAgentInstruction
 } from "./openclaw-contract.js";
+import { resolveConversationSessionKey } from "./conversation-session-store.js";
 
 export interface OpenClawDispatchTarget {
   logicalAgentId: string;
   executionAgentId: string;
   sessionKey?: string;
+  sessionMode?: "isolated" | "sticky";
 }
 
-export function resolveOpenClawDispatchTarget(config: AppConfig, logicalAgentId: string): OpenClawDispatchTarget {
+export function resolveOpenClawDispatchTarget(
+  config: AppConfig,
+  logicalAgentId: string,
+  event?: CanonicalEvent
+): OpenClawDispatchTarget {
   const executionAgentId = config.openclawAgentExecutionTargets[logicalAgentId] ?? logicalAgentId;
+  const baseSessionKey =
+    config.openclawAgentSessionKeys[logicalAgentId]
+    ?? `hook:meowhook:${logicalAgentId}`;
+
+  if (event) {
+    const conversationSessionKey = resolveConversationSessionKey({
+      event,
+      logicalAgentId,
+      baseSessionKey
+    });
+
+    if (conversationSessionKey) {
+      return {
+        logicalAgentId,
+        executionAgentId,
+        sessionKey: conversationSessionKey,
+        sessionMode: "sticky"
+      };
+    }
+
+    return {
+      logicalAgentId,
+      executionAgentId,
+      sessionKey: baseSessionKey,
+      sessionMode: "isolated"
+    };
+  }
+
   const sessionKey =
     config.openclawAgentSessionKeys[logicalAgentId]
     ?? (executionAgentId !== logicalAgentId ? `hook:meowhook:${logicalAgentId}` : undefined);
+
   return {
     logicalAgentId,
     executionAgentId,
@@ -28,7 +63,7 @@ export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEven
   const errors: Array<{ agent: string; error: string }> = [];
   const succeededAgents: string[] = [];
 
-  const agents = event.routing.targetAgents.map((agent) => resolveOpenClawDispatchTarget(config, agent));
+  const agents = event.routing.targetAgents.map((agent) => resolveOpenClawDispatchTarget(config, agent, event));
   const runs = event.routing.dispatch === "sequential"
     ? runSequential(agents, (agent) => invokeAgent(config, event, agent, event.routing.userPrompt))
     : runParallel(agents, (agent) => invokeAgent(config, event, agent, event.routing.userPrompt));
@@ -68,6 +103,7 @@ async function invokeAgent(
     agentId: target.executionAgentId,
     sessionKey: target.sessionKey,
     wakeMode: "now",
+    sessionMode: target.sessionMode,
     deliver: false,
     timeoutSeconds: config.openclawHookTimeoutSeconds,
     callback: {

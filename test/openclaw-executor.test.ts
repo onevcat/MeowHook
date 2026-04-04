@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { dispatchToOpenClaw, resolveOpenClawDispatchTarget } from "../src/core/openclaw-executor.js";
+import { __resetConversationStoreForTests } from "../src/core/conversation-session-store.js";
 import type { CanonicalEvent } from "../src/types.js";
 import type { AppConfig } from "../src/config.js";
 
@@ -26,7 +27,10 @@ function makeEvent(): CanonicalEvent {
     },
     raw: {
       headers: {},
-      payload: {}
+      payload: {
+        repository: { owner: { login: "onevcat" }, name: "MeowHook" },
+        issue: { number: 9 }
+      }
     }
   };
 }
@@ -72,6 +76,7 @@ function makeConfig(overrides?: Partial<AppConfig>): AppConfig {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  __resetConversationStoreForTests(new Date("2026-04-01T03:00:00+09:00"));
 });
 
 describe("resolveOpenClawDispatchTarget", () => {
@@ -109,7 +114,7 @@ describe("resolveOpenClawDispatchTarget", () => {
 });
 
 describe("dispatchToOpenClaw", () => {
-  test("sends logical onevtail through claude ACP execution target", async () => {
+  test("sends logical onevtail through claude ACP execution target with per-thread session key", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       text: async () => JSON.stringify({ accepted: true })
@@ -134,7 +139,8 @@ describe("dispatchToOpenClaw", () => {
     expect(url).toBe("http://127.0.0.1:18789/hooks/agent");
     const body = JSON.parse(String(init.body));
     expect(body.agentId).toBe("claude");
-    expect(body.sessionKey).toBe("hook:meowhook:onevtail-acp");
+    expect(body.sessionMode).toBe("sticky");
+    expect(body.sessionKey).toContain("hook:meowhook:onevtail-acp:ctx:gh:onevcat:meowhook:issue:9:onevtail:m");
     expect(body.name).toBe("MeowHook-GitHub-onevtail");
     expect(body.message).toContain("You are onevtail.");
     expect(body.callback.body).toEqual({
@@ -142,5 +148,47 @@ describe("dispatchToOpenClaw", () => {
       logicalAgentId: "onevtail",
       executionAgentId: "claude"
     });
+  });
+
+  test("keeps PR-1 and PR-2 in different sessions and resumes PR-1 when returning", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ accepted: true })
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const config = makeConfig({
+      openclawAgentExecutionTargets: { onevtail: "claude" },
+      openclawAgentSessionKeys: { onevtail: "hook:meowhook:onevtail-acp" }
+    });
+
+    const eventPr1 = makeEvent();
+    eventPr1.raw.payload = {
+      repository: { owner: { login: "onevcat" }, name: "Prowl" },
+      issue: { number: 140, pull_request: {} }
+    };
+
+    const eventPr2 = makeEvent();
+    eventPr2.raw.payload = {
+      repository: { owner: { login: "onevcat" }, name: "Prowl" },
+      issue: { number: 141, pull_request: {} }
+    };
+
+    const eventPr1Again = makeEvent();
+    eventPr1Again.raw.payload = {
+      repository: { owner: { login: "onevcat" }, name: "Prowl" },
+      issue: { number: 140, pull_request: {} }
+    };
+
+    await dispatchToOpenClaw(config, eventPr1);
+    await dispatchToOpenClaw(config, eventPr2);
+    await dispatchToOpenClaw(config, eventPr1Again);
+
+    const first = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
+    const second = JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body));
+    const third = JSON.parse(String((fetchMock.mock.calls[2] as [string, RequestInit])[1].body));
+
+    expect(first.sessionKey).toBe(third.sessionKey);
+    expect(first.sessionKey).not.toBe(second.sessionKey);
   });
 });

@@ -7,6 +7,7 @@ export const OpenClawHookRequestSchema = z.object({
   agentId: z.string().min(1),
   sessionKey: z.string().min(1).optional(),
   wakeMode: z.enum(["now", "next-heartbeat"]).default("now"),
+  sessionMode: z.enum(["isolated", "sticky"]).optional(),
   deliver: z.boolean().default(false),
   timeoutSeconds: z.number().int().positive().max(3600),
   callback: z.object({
