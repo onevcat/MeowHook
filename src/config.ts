@@ -42,6 +42,8 @@ const EnvSchema = z.object({
   OPENCLAW_HOOK_URL: z.string().url(),
   OPENCLAW_HOOK_TOKEN: z.string().min(1),
   OPENCLAW_HOOK_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(3600).default(3600),
+  OPENCLAW_AGENT_EXECUTION_TARGETS: z.string().default(""),
+  OPENCLAW_AGENT_SESSION_KEYS: z.string().default(""),
 
   AGENT_CALLBACK_URL: z.string().url().default("http://127.0.0.1:4310/callbacks/agent-status"),
   AGENT_CALLBACK_TOKEN: z.string().min(1),
@@ -98,6 +100,8 @@ export function loadConfig() {
     openclawHookUrl: env.OPENCLAW_HOOK_URL,
     openclawHookToken: env.OPENCLAW_HOOK_TOKEN,
     openclawHookTimeoutSeconds: env.OPENCLAW_HOOK_TIMEOUT_SECONDS,
+    openclawAgentExecutionTargets: parseKeyValueCsv(env.OPENCLAW_AGENT_EXECUTION_TARGETS),
+    openclawAgentSessionKeys: parseKeyValueCsv(env.OPENCLAW_AGENT_SESSION_KEYS),
 
     agentCallbackUrl: env.AGENT_CALLBACK_URL,
     agentCallbackToken: env.AGENT_CALLBACK_TOKEN,
@@ -123,4 +127,19 @@ function normalizePrivateKey(value?: string): string | undefined {
 function parseRegex(value?: string): RegExp | undefined {
   if (!value) return undefined;
   return new RegExp(value);
+}
+
+function parseKeyValueCsv(input: string): Record<string, string> {
+  const entries = splitCsv(input)
+    .map((item) => {
+      const equalsIndex = item.indexOf("=");
+      if (equalsIndex <= 0 || equalsIndex === item.length - 1) return null;
+      const key = item.slice(0, equalsIndex).trim();
+      const value = item.slice(equalsIndex + 1).trim();
+      if (!key || !value) return null;
+      return [key, value] as const;
+    })
+    .filter((entry): entry is readonly [string, string] => Boolean(entry));
+
+  return Object.fromEntries(entries);
 }

@@ -5,6 +5,7 @@ export const OpenClawHookRequestSchema = z.object({
   message: z.string().min(1),
   name: z.string().min(1),
   agentId: z.string().min(1),
+  sessionKey: z.string().min(1).optional(),
   wakeMode: z.enum(["now", "next-heartbeat"]).default("now"),
   deliver: z.boolean().default(false),
   timeoutSeconds: z.number().int().positive().max(3600),
@@ -48,19 +49,19 @@ type CiAutofixTarget = {
 
 export function buildAgentInstruction(
   event: CanonicalEvent,
-  agent: string
+  logicalAgentId: string
 ): string {
   const parsedTarget = parseTargetRef(event.reply.targetRef);
-  const ghLoginForAccess = resolveGithubLoginForAccess(agent, event.routing.mentionedAgents);
+  const ghLoginForAccess = resolveGithubLoginForAccess(logicalAgentId, event.routing.mentionedAgents);
 
   if (parsedTarget?.kind === "ci-autofix") {
-    return buildCiAutofixInstruction(event, parsedTarget.value, ghLoginForAccess, agent);
+    return buildCiAutofixInstruction(event, parsedTarget.value, ghLoginForAccess, logicalAgentId);
   }
 
   const target = parsedTarget?.kind === "comment" ? parsedTarget.value : null;
 
   return [
-    `You are ${agent}.`,
+    `You are ${logicalAgentId}.`,
     "Task source: GitHub webhook",
     `TraceId: ${event.traceId}`,
     `User: @${event.actor.login}`,
