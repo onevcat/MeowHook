@@ -51,6 +51,7 @@ type CiAutofixTarget = {
 type DiagnosticFooterContext = {
   executionAgentId: string;
   sessionKey: string;
+  sessionRef?: string;
   sessionId?: string;
 };
 
@@ -88,9 +89,8 @@ export function buildAgentInstruction(
     "5) Append a compact diagnostics footer at the very end of the GitHub comment.",
     "6) The diagnostics footer MUST use quote lines and include these exact lines:",
     `   > 🧵 ${event.traceId}`,
-    `   > 🐾 ${logicalAgentId} → ${diagnostics?.executionAgentId ?? logicalAgentId}`,
-    `   > 🪝 ${diagnostics?.sessionKey ?? "hook:meowhook"}`,
-    `   > 🆔 ${diagnostics?.sessionId ?? diagnostics?.sessionKey ?? "hook:meowhook"}`,
+    `   > 🐾 ${logicalAgentId} → ${diagnostics?.executionAgentId ?? logicalAgentId} · 🪝 ${diagnostics?.sessionRef ?? diagnostics?.sessionKey ?? "hook:meowhook"}`,
+    `   > 🆔 ${diagnostics?.sessionId ?? "pending"}`,
     "7) Keep the footer minimal. Use icons as labels and do not add extra textual labels like traceId/logicalAgent/executionAgent/hookSession/sessionId.",
     "8) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
     "9) Do not ask MeowHook to post comments on your behalf.",

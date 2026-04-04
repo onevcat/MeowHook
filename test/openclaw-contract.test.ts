@@ -34,14 +34,15 @@ describe("buildAgentInstruction", () => {
 
     const instruction = buildAgentInstruction(makeEvent(targetRef), "onevtail", {
       executionAgentId: "claude",
-      sessionKey: "hook:meowhook:onevtail-acp"
+      sessionKey: "hook:meowhook:onevtail-acp",
+      sessionRef: "gh:onevcat:meowhook:issue:123:onevtail:m202604",
+      sessionId: "123e4567-e89b-12d3-a456-426614174000"
     });
 
     expect(instruction).toContain("Append a compact diagnostics footer at the very end of the GitHub comment");
     expect(instruction).toContain("> 🧵 trace_1");
-    expect(instruction).toContain("> 🐾 onevtail → claude");
-    expect(instruction).toContain("> 🪝 hook:meowhook:onevtail-acp");
-    expect(instruction).toContain("> 🆔 hook:meowhook:onevtail-acp");
+    expect(instruction).toContain("> 🐾 onevtail → claude · 🪝 gh:onevcat:meowhook:issue:123:onevtail:m202604");
+    expect(instruction).toContain("> 🆔 123e4567-e89b-12d3-a456-426614174000");
     expect(instruction).not.toContain("runtimeModel");
     expect(instruction).not.toContain("logicalAgent:");
     expect(instruction).not.toContain("executionAgent:");
