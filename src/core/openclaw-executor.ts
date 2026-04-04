@@ -71,7 +71,7 @@ async function invokeAgent(
       token: config.agentCallbackToken,
       body: {
         traceId: event.traceId,
-        agent: target.logicalAgentId,
+        logicalAgentId: target.logicalAgentId,
         executionAgentId: target.executionAgentId
       }
     },

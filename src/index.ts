@@ -16,6 +16,7 @@ import { decideRouting } from "./core/routing.js";
 import { z } from "zod";
 import { startGithubMentionPolling } from "./core/github-mention-poller.js";
 import { getPollingStatus } from "./core/polling-status.js";
+import { resolveLogicalAgentIdFromCallback } from "./core/callback-identity.js";
 
 const config = loadConfig();
 const logger = pino({ level: "info" });
@@ -37,6 +38,8 @@ const traceToCiAutofixKey = new Map<string, string>();
 const AgentCallbackSchema = z.object({
   traceId: z.string().min(1),
   agent: z.string().min(1),
+  logicalAgentId: z.string().min(1).optional(),
+  executionAgentId: z.string().min(1).optional(),
   ok: z.boolean(),
   error: z.string().optional(),
   summary: z.string().optional()
@@ -204,18 +207,20 @@ app.post("/callbacks/agent-status", async (request, reply) => {
   }
 
   const payload = parsed.data;
-  const job = markAgentDone(payload.traceId, payload.agent, payload.ok);
+  const logicalAgentId = resolveLogicalAgentIdFromCallback(payload);
+  const job = markAgentDone(payload.traceId, logicalAgentId, payload.ok);
   if (payload.summary) {
-    setAgentSummary(payload.traceId, payload.agent, payload.summary);
+    setAgentSummary(payload.traceId, logicalAgentId, payload.summary);
   }
   if (!job) {
-    logger.warn({ traceId: payload.traceId, agent: payload.agent }, "callback for unknown job");
+    logger.warn({ traceId: payload.traceId, agent: payload.agent, logicalAgentId }, "callback for unknown job");
     return reply.code(200).send({ ok: true, ignored: true });
   }
 
   logger.info({
     traceId: payload.traceId,
-    agent: payload.agent,
+    agent: logicalAgentId,
+    executionAgentId: payload.executionAgentId ?? payload.agent,
     ok: payload.ok,
     pending: [...job.pending],
     failed: [...job.failed]
@@ -228,7 +233,8 @@ app.post("/callbacks/agent-status", async (request, reply) => {
       JSON.stringify(
         {
           traceId: payload.traceId,
-          agent: payload.agent,
+          agent: logicalAgentId,
+          executionAgentId: payload.executionAgentId ?? payload.agent,
           error: payload.error ?? "unknown_error"
         },
         null,

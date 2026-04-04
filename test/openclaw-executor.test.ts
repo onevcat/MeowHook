@@ -139,7 +139,7 @@ describe("dispatchToOpenClaw", () => {
     expect(body.message).toContain("You are onevtail.");
     expect(body.callback.body).toEqual({
       traceId: "trace_1",
-      agent: "onevtail",
+      logicalAgentId: "onevtail",
       executionAgentId: "claude"
     });
   });
