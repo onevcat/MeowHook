@@ -41,7 +41,8 @@ describe("buildAgentInstruction", () => {
 
     expect(instruction).toContain("Append a compact diagnostics footer at the very end of the GitHub comment");
     expect(instruction).toContain("> 🧵 trace_1");
-    expect(instruction).toContain("> 🐾 onevtail → claude · 🪝 gh:onevcat:meowhook:issue:123:onevtail:m202604");
+    expect(instruction).toContain("> 🧵 trace_1 · 🐾 onevtail → claude");
+    expect(instruction).toContain("> 🪝 gh:onevcat:meowhook:issue:123:onevtail:m202604");
     expect(instruction).toContain("> 🆔 123e4567-e89b-12d3-a456-426614174000");
     expect(instruction).not.toContain("runtimeModel");
     expect(instruction).not.toContain("logicalAgent:");
