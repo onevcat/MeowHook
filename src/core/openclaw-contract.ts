@@ -83,14 +83,12 @@ export function buildAgentInstruction(
     `   gh auth switch --user ${ghLoginForAccess} && gh api user --jq .login`,
     `   If result is not exactly '${ghLoginForAccess}', STOP and report failure via callback (do not post as another user).`,
     "4) Use ONLY reply.targetRef as the writeback target.",
-    "5) Append a diagnostics footer at the very end of the GitHub comment.",
+    "5) Append a compact diagnostics footer at the very end of the GitHub comment.",
     "6) The diagnostics footer MUST use quote lines and include these exact lines:",
-    `   > traceId: ${event.traceId}`,
-    `   > logicalAgent: ${logicalAgentId}`,
-    `   > executionAgent: ${diagnostics?.executionAgentId ?? logicalAgentId}`,
-    `   > hookSession: ${diagnostics?.sessionKey ?? "hook:meowhook"}`,
-    "   > runtimeModel: <current-session-model-or-unknown>",
-    "7) To fill runtimeModel, call `session_status` on the current session if available. If you cannot determine it confidently, write `unknown` instead of guessing.",
+    `   > 🧵 ${event.traceId}`,
+    `   > 🐾 ${logicalAgentId} → ${diagnostics?.executionAgentId ?? logicalAgentId}`,
+    `   > 🪝 ${diagnostics?.sessionKey ?? "hook:meowhook"}`,
+    "7) Keep the footer minimal. Use icons as labels and do not add extra textual labels like traceId/logicalAgent/executionAgent/hookSession.",
     "8) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
     "9) Do not ask MeowHook to post comments on your behalf.",
     "10) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",
@@ -110,7 +108,7 @@ export function buildAgentInstruction(
     target
       ? `  ISSUE_NUM=$(gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId} --jq '.issue_url | split("/") | last')`
       : "  ISSUE_NUM=$(gh api repos/<owner>/<repo>/issues/comments/<commentId> --jq '.issue_url | split(\"/\") | last')",
-    "- Write reply to /tmp/mh-reply.md, then append the diagnostics footer block at the end, then post:",
+    "- Write reply to /tmp/mh-reply.md, then append the compact diagnostics footer block at the end, then post:",
     target
       ? `  gh issue comment "$ISSUE_NUM" --repo ${target.owner}/${target.repo} --body-file /tmp/mh-reply.md`
       : '  gh issue comment "$ISSUE_NUM" --repo <owner>/<repo> --body-file /tmp/mh-reply.md',
