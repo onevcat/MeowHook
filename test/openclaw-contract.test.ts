@@ -41,10 +41,12 @@ describe("buildAgentInstruction", () => {
     expect(instruction).toContain("> 🧵 trace_1");
     expect(instruction).toContain("> 🐾 onevtail → claude");
     expect(instruction).toContain("> 🪝 hook:meowhook:onevtail-acp");
+    expect(instruction).toContain("> 🆔 hook:meowhook:onevtail-acp");
     expect(instruction).not.toContain("runtimeModel");
     expect(instruction).not.toContain("logicalAgent:");
     expect(instruction).not.toContain("executionAgent:");
     expect(instruction).not.toContain("hookSession:");
+    expect(instruction).not.toContain("sessionId:");
   });
 
   test("builds CI autofix contract for workflow_run target", () => {
