@@ -51,6 +51,7 @@ type CiAutofixTarget = {
 type DiagnosticFooterContext = {
   executionAgentId: string;
   sessionKey: string;
+  sessionId?: string;
 };
 
 export function buildAgentInstruction(
@@ -89,7 +90,8 @@ export function buildAgentInstruction(
     `   > 🧵 ${event.traceId}`,
     `   > 🐾 ${logicalAgentId} → ${diagnostics?.executionAgentId ?? logicalAgentId}`,
     `   > 🪝 ${diagnostics?.sessionKey ?? "hook:meowhook"}`,
-    "7) Keep the footer minimal. Use icons as labels and do not add extra textual labels like traceId/logicalAgent/executionAgent/hookSession.",
+    `   > 🆔 ${diagnostics?.sessionId ?? diagnostics?.sessionKey ?? "hook:meowhook"}`,
+    "7) Keep the footer minimal. Use icons as labels and do not add extra textual labels like traceId/logicalAgent/executionAgent/hookSession/sessionId.",
     "8) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
     "9) Do not ask MeowHook to post comments on your behalf.",
     "10) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",

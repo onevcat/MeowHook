@@ -96,7 +96,8 @@ async function invokeAgent(
       target.logicalAgentId,
       {
         executionAgentId: target.executionAgentId,
-        sessionKey: target.sessionKey ?? "hook:meowhook"
+        sessionKey: target.sessionKey ?? "hook:meowhook",
+        sessionId: toFooterSessionId(target.sessionKey)
       }
     ),
     name: `MeowHook-GitHub-${target.logicalAgentId}`,
@@ -167,4 +168,18 @@ async function runSequential<T>(items: OpenClawDispatchTarget[], fn: (item: Open
     out.push(await fn(item));
   }
   return out;
+}
+
+function toFooterSessionId(sessionKey?: string): string | undefined {
+  if (!sessionKey) return undefined;
+  const trimmed = sessionKey.trim();
+  if (!trimmed) return undefined;
+
+  const contextMarker = ":ctx:";
+  const markerIndex = trimmed.indexOf(contextMarker);
+  if (markerIndex >= 0) {
+    return trimmed.slice(markerIndex + contextMarker.length);
+  }
+
+  return trimmed;
 }
