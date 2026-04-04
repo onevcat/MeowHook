@@ -37,13 +37,14 @@ describe("buildAgentInstruction", () => {
       sessionKey: "hook:meowhook:onevtail-acp"
     });
 
-    expect(instruction).toContain("Append a diagnostics footer at the very end of the GitHub comment");
-    expect(instruction).toContain("> traceId: trace_1");
-    expect(instruction).toContain("> logicalAgent: onevtail");
-    expect(instruction).toContain("> executionAgent: claude");
-    expect(instruction).toContain("> hookSession: hook:meowhook:onevtail-acp");
-    expect(instruction).toContain("> runtimeModel: <current-session-model-or-unknown>");
-    expect(instruction).toContain("call `session_status`");
+    expect(instruction).toContain("Append a compact diagnostics footer at the very end of the GitHub comment");
+    expect(instruction).toContain("> 🧵 trace_1");
+    expect(instruction).toContain("> 🐾 onevtail → claude");
+    expect(instruction).toContain("> 🪝 hook:meowhook:onevtail-acp");
+    expect(instruction).not.toContain("runtimeModel");
+    expect(instruction).not.toContain("logicalAgent:");
+    expect(instruction).not.toContain("executionAgent:");
+    expect(instruction).not.toContain("hookSession:");
   });
 
   test("builds CI autofix contract for workflow_run target", () => {
