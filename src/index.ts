@@ -10,13 +10,15 @@ import { isDuplicate } from "./core/idempotency.js";
 import { checkWhitelist } from "./core/auth.js";
 import { dispatchToOpenClaw } from "./core/openclaw-executor.js";
 import { notifyEscalation } from "./core/notifier.js";
-import { createJob, finalizeJob, getJob, getTimedOutJobs, markAgentDone, setAgentSummary } from "./core/job-store.js";
+import { createJob, finalizeJob, getTimedOutJobs, markAgentDone, setAgentSummary, type CiAutofixCommentRef, type JobState } from "./core/job-store.js";
 import { verifyWritebacks, WRITEBACK_CHECK_DELAY_MS } from "./core/writeback-verifier.js";
 import { decideRouting } from "./core/routing.js";
+import { agentToGithubLogin, buildCiAutofixLifecycleComment, type CiAutofixLifecycleTarget } from "./core/ci-autofix-lifecycle.js";
 import { z } from "zod";
 import { startGithubMentionPolling } from "./core/github-mention-poller.js";
 import { getPollingStatus } from "./core/polling-status.js";
 import { resolveLogicalAgentIdFromCallback } from "./core/callback-identity.js";
+import type { CanonicalEvent } from "./types.js";
 
 const config = loadConfig();
 const logger = pino({ level: "info" });
@@ -168,13 +170,18 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     );
   }
 
+  const ciAutofixComments = ciAutofixTarget
+    ? await safeCreateCiAutofixComments(event, ciAutofixTarget)
+    : [];
+
   createJob(
     event.traceId,
     result.succeededAgents,
     event,
     workingReactionId,
     reactionActor,
-    config.openclawHookTimeoutSeconds
+    config.openclawHookTimeoutSeconds,
+    ciAutofixComments
   );
 
   if (ciAutofixTarget) {
@@ -273,6 +280,12 @@ app.post("/callbacks/agent-status", async (request, reply) => {
       }
     }
 
+    await safeUpdateCiAutofixComments(
+      job,
+      job.failed.size === 0 ? "succeeded" : "failed",
+      summarizeCiAutofixJob(job)
+    );
+
     const doneAgents = [...job.done];
     const summaries = new Map(job.summaries);
     const createdAt = job.createdAt;
@@ -325,8 +338,7 @@ function isSupportedEvent(eventType: string): boolean {
 function resolveReactionActor(event: { routing: { targetAgents: string[]; mentionedAgents: string[] } }): string | null {
   const firstTarget = event.routing.targetAgents[0];
   if (!firstTarget) return null;
-  if (firstTarget === "main") return "onevclaw";
-  return firstTarget;
+  return agentToGithubLogin(firstTarget);
 }
 
 async function handleTimedOutJobs(): Promise<void> {
@@ -377,6 +389,8 @@ async function handleTimedOutJobs(): Promise<void> {
         2
       )
     );
+
+    await safeUpdateCiAutofixComments(job, "timed_out", summarizeCiAutofixJob(job));
 
     releaseCiAutofixLock(job.traceId);
     finalizeJob(job.traceId);
@@ -434,19 +448,20 @@ function hasCommentTarget(targetRef: string): boolean {
   }
 }
 
-function parseCiAutofixTarget(targetRef: string): {
-  owner: string;
-  repo: string;
-  workflowRunId: number;
-  headBranch: string;
+function parseCiAutofixTarget(targetRef: string): (CiAutofixLifecycleTarget & {
   ciAutofix: true;
-} | null {
+  maxRounds: number;
+}) | null {
   try {
     const parsed = JSON.parse(targetRef) as {
       owner?: string;
       repo?: string;
       workflowRunId?: number;
+      workflowUrl?: string;
       headBranch?: string;
+      headSha?: string;
+      pullRequestNumbers?: number[];
+      maxRounds?: number;
       ciAutofix?: boolean;
     };
     if (!parsed.ciAutofix) return null;
@@ -455,7 +470,13 @@ function parseCiAutofixTarget(targetRef: string): {
       owner: parsed.owner,
       repo: parsed.repo,
       workflowRunId: parsed.workflowRunId,
+      workflowUrl: parsed.workflowUrl ?? "",
       headBranch: parsed.headBranch ?? "",
+      headSha: parsed.headSha ?? "",
+      pullRequestNumbers: Array.isArray(parsed.pullRequestNumbers)
+        ? parsed.pullRequestNumbers.filter((n): n is number => typeof n === "number")
+        : [],
+      maxRounds: typeof parsed.maxRounds === "number" && parsed.maxRounds > 0 ? parsed.maxRounds : 3,
       ciAutofix: true
     };
   } catch {
@@ -501,4 +522,110 @@ async function safeWorkingReaction(
     logger.warn({ traceId, phase: "working", error }, "reaction update failed; continuing");
     return null;
   }
+}
+
+async function safeCreateCiAutofixComments(
+  event: CanonicalEvent,
+  target: CiAutofixLifecycleTarget
+): Promise<CiAutofixCommentRef[]> {
+  if (target.pullRequestNumbers.length === 0) return [];
+
+  const actor = resolveReactionActor({ routing: { targetAgents: event.routing.targetAgents, mentionedAgents: [] } });
+  const agent = event.routing.targetAgents[0] ?? event.actor.login;
+  const body = buildCiAutofixLifecycleComment({
+    traceId: event.traceId,
+    agent,
+    target,
+    status: "started"
+  });
+
+  const refs: CiAutofixCommentRef[] = [];
+  for (const issueNumber of [...new Set(target.pullRequestNumbers)]) {
+    try {
+      const commentId = await githubAction.createIssueComment(
+        target.owner,
+        target.repo,
+        issueNumber,
+        body,
+        actor ?? undefined
+      );
+      if (!commentId) continue;
+      refs.push({
+        owner: target.owner,
+        repo: target.repo,
+        issueNumber,
+        commentId,
+        actor: actor ?? agentToGithubLogin(agent)
+      });
+    } catch (error) {
+      logger.warn(
+        { traceId: event.traceId, issueNumber, error },
+        "ci autofix lifecycle comment create failed; continuing"
+      );
+    }
+  }
+
+  return refs;
+}
+
+async function safeUpdateCiAutofixComments(
+  job: JobState,
+  status: "succeeded" | "failed" | "timed_out",
+  summary?: string
+): Promise<void> {
+  if (job.ciAutofixComments.length === 0) return;
+
+  const target = parseCiAutofixTarget(job.event.reply.targetRef);
+  if (!target) return;
+
+  const agent = job.event.routing.targetAgents[0] ?? job.event.actor.login;
+  const body = buildCiAutofixLifecycleComment({
+    traceId: job.traceId,
+    agent,
+    target,
+    status,
+    summary
+  });
+
+  for (const ref of job.ciAutofixComments) {
+    try {
+      await githubAction.updateIssueComment(
+        ref.owner,
+        ref.repo,
+        ref.commentId,
+        body,
+        ref.actor
+      );
+    } catch (error) {
+      logger.warn(
+        { traceId: job.traceId, issueNumber: ref.issueNumber, commentId: ref.commentId, error },
+        "ci autofix lifecycle comment update failed; continuing"
+      );
+    }
+  }
+}
+
+function summarizeCiAutofixJob(job: JobState): string | undefined {
+  if (job.summaries.size > 0) {
+    const parts = [...job.summaries.entries()].map(([agent, summary]) => {
+      const compact = summary.replace(/\s+/g, " ").trim();
+      if (job.summaries.size === 1) return compact;
+      return `${agentToGithubLogin(agent)}: ${compact}`;
+    });
+    return parts.join(" | ");
+  }
+
+  if (job.pending.size > 0) {
+    return `Timed out waiting for callback from: ${[...job.pending].map(agentToGithubLogin).join(", ")}`;
+  }
+
+  if (job.failed.size > 0) {
+    return `Agent reported failure: ${[...job.failed].map(agentToGithubLogin).join(", ")}`;
+  }
+
+  if (job.done.size > 0) {
+    return `Task completed and callback received from: ${[...job.done].map(agentToGithubLogin).join(", ")}`;
+  }
+
+  return undefined;
 }
