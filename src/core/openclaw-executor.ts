@@ -117,7 +117,8 @@ async function invokeAgent(
       body: {
         traceId: event.traceId,
         logicalAgentId: target.logicalAgentId,
-        executionAgentId: target.executionAgentId
+        executionAgentId: target.executionAgentId,
+        requireTerminalHookResult: true
       }
     },
     context: {
