@@ -73,5 +73,7 @@ describe("buildAgentInstruction", () => {
     expect(instruction).toContain("workflow_run_id: 9527");
     expect(instruction).toContain("max_rounds: 3");
     expect(instruction).toContain("gh run view 9527");
+    expect(instruction).toContain("single human-visible lifecycle comment for CI status");
+    expect(instruction).toContain("Do not spend turns posting status-only comments");
   });
 });
