@@ -149,7 +149,8 @@ describe("dispatchToOpenClaw", () => {
     expect(body.callback.body).toEqual({
       traceId: "trace_1",
       logicalAgentId: "onevtail",
-      executionAgentId: "claude"
+      executionAgentId: "claude",
+      requireTerminalHookResult: true
     });
   });
 

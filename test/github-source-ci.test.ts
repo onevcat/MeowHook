@@ -88,6 +88,31 @@ describe("GitHubSourceAdapter workflow_run CI autofix", () => {
     expect(event.routing.mentionedAgents).toEqual(["onevclaw"]);
   });
 
+
+  test("keeps workflow run metadata in targetRef even when no agent is resolved", () => {
+    const adapter = makeAdapter();
+    const payload = makeWorkflowRunPayload({
+      triggering_actor: { login: "onevcat", id: 9, type: "User" },
+      actor: { login: "onevcat", id: 9, type: "User" }
+    });
+
+    const event = adapter.parse(
+      {
+        headers: {
+          "x-github-event": "workflow_run",
+          "x-github-delivery": "delivery-4"
+        },
+        body: payload
+      } as any,
+      JSON.stringify(payload)
+    );
+
+    expect(event.routing.targetAgents).toEqual([]);
+
+    const target = JSON.parse(event.reply.targetRef);
+    expect(target.workflowRunId).toBe(9527);
+    expect(target.ciAutofix).toBe(true);
+  });
   test("ignores successful workflow_run", () => {
     const adapter = makeAdapter();
     const payload = makeWorkflowRunPayload({ conclusion: "success" });

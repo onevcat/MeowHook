@@ -186,6 +186,29 @@ export class GitHubActionAdapter {
     }
   }
 
+  async getCommitAuthorLogin(
+    owner: string,
+    repo: string,
+    sha: string
+  ): Promise<string | null> {
+    const octokit = await this.getFallbackOctokit();
+    if (!octokit) return null;
+
+    try {
+      const { data } = await octokit.repos.getCommit({
+        owner,
+        repo,
+        ref: sha
+      });
+
+      return data.author?.login
+        ?? data.committer?.login
+        ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async createIssueComment(
     owner: string,
     repo: string,
