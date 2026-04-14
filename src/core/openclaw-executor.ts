@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { AppConfig } from "../config.js";
 import type { CanonicalEvent, ExecutionResult } from "../types.js";
 import {
@@ -5,18 +8,53 @@ import {
   OpenClawHookRequestSchema,
   buildAgentInstruction
 } from "./openclaw-contract.js";
+import { resolveConversationSessionKey } from "./conversation-session-store.js";
 
 export interface OpenClawDispatchTarget {
   logicalAgentId: string;
   executionAgentId: string;
   sessionKey?: string;
+  sessionMode?: "isolated" | "sticky";
 }
 
-export function resolveOpenClawDispatchTarget(config: AppConfig, logicalAgentId: string): OpenClawDispatchTarget {
+export function resolveOpenClawDispatchTarget(
+  config: AppConfig,
+  logicalAgentId: string,
+  event?: CanonicalEvent
+): OpenClawDispatchTarget {
   const executionAgentId = config.openclawAgentExecutionTargets[logicalAgentId] ?? logicalAgentId;
+  const baseSessionKey =
+    config.openclawAgentSessionKeys[logicalAgentId]
+    ?? `hook:meowhook:${logicalAgentId}`;
+
+  if (event) {
+    const conversationSessionKey = resolveConversationSessionKey({
+      event,
+      logicalAgentId,
+      baseSessionKey
+    });
+
+    if (conversationSessionKey) {
+      return {
+        logicalAgentId,
+        executionAgentId,
+        sessionKey: conversationSessionKey,
+        sessionMode: "sticky"
+      };
+    }
+
+    return {
+      logicalAgentId,
+      executionAgentId,
+      sessionKey: baseSessionKey,
+      sessionMode: "isolated"
+    };
+  }
+
   const sessionKey =
     config.openclawAgentSessionKeys[logicalAgentId]
     ?? (executionAgentId !== logicalAgentId ? `hook:meowhook:${logicalAgentId}` : undefined);
+
   return {
     logicalAgentId,
     executionAgentId,
@@ -28,7 +66,7 @@ export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEven
   const errors: Array<{ agent: string; error: string }> = [];
   const succeededAgents: string[] = [];
 
-  const agents = event.routing.targetAgents.map((agent) => resolveOpenClawDispatchTarget(config, agent));
+  const agents = event.routing.targetAgents.map((agent) => resolveOpenClawDispatchTarget(config, agent, event));
   const runs = event.routing.dispatch === "sequential"
     ? runSequential(agents, (agent) => invokeAgent(config, event, agent, event.routing.userPrompt))
     : runParallel(agents, (agent) => invokeAgent(config, event, agent, event.routing.userPrompt));
@@ -61,13 +99,16 @@ async function invokeAgent(
       target.logicalAgentId,
       {
         executionAgentId: target.executionAgentId,
-        sessionKey: target.sessionKey ?? "hook:meowhook"
+        sessionKey: target.sessionKey ?? "hook:meowhook",
+        sessionRef: toFooterSessionRef(target.sessionKey),
+        sessionId: resolveKnownOpenClawSessionId(target.executionAgentId, target.sessionKey)
       }
     ),
     name: `MeowHook-GitHub-${target.logicalAgentId}`,
     agentId: target.executionAgentId,
     sessionKey: target.sessionKey,
     wakeMode: "now",
+    sessionMode: target.sessionMode,
     deliver: false,
     timeoutSeconds: config.openclawHookTimeoutSeconds,
     callback: {
@@ -76,7 +117,8 @@ async function invokeAgent(
       body: {
         traceId: event.traceId,
         logicalAgentId: target.logicalAgentId,
-        executionAgentId: target.executionAgentId
+        executionAgentId: target.executionAgentId,
+        requireTerminalHookResult: true
       }
     },
     context: {
@@ -131,4 +173,45 @@ async function runSequential<T>(items: OpenClawDispatchTarget[], fn: (item: Open
     out.push(await fn(item));
   }
   return out;
+}
+
+function toFooterSessionRef(sessionKey?: string): string | undefined {
+  if (!sessionKey) return undefined;
+  const trimmed = sessionKey.trim();
+  if (!trimmed) return undefined;
+
+  const contextMarker = ":ctx:";
+  const markerIndex = trimmed.indexOf(contextMarker);
+  if (markerIndex >= 0) {
+    return trimmed.slice(markerIndex + contextMarker.length);
+  }
+
+  return trimmed;
+}
+
+function resolveKnownOpenClawSessionId(executionAgentId: string, sessionKey?: string): string | undefined {
+  const normalizedSessionKey = sessionKey?.trim();
+  if (!normalizedSessionKey) return undefined;
+
+  const normalizedAgentId = executionAgentId.trim();
+  if (!normalizedAgentId) return undefined;
+
+  const sessionsRoot = process.env.OPENCLAW_AGENT_SESSIONS_ROOT?.trim()
+    || join(homedir(), ".openclaw", "agents");
+  const storePath = join(sessionsRoot, normalizedAgentId, "sessions", "sessions.json");
+
+  try {
+    const raw = readFileSync(storePath, "utf8");
+    const parsed = JSON.parse(raw) as Record<string, { sessionId?: unknown }>;
+    const primaryKey = `agent:${normalizedAgentId}:${normalizedSessionKey}`;
+    const fallbackKey = normalizedSessionKey;
+
+    const sessionId = parsed[primaryKey]?.sessionId ?? parsed[fallbackKey]?.sessionId;
+    if (typeof sessionId === "string" && sessionId.trim()) {
+      return sessionId;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }

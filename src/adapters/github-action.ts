@@ -186,6 +186,66 @@ export class GitHubActionAdapter {
     }
   }
 
+  async getCommitAuthorLogin(
+    owner: string,
+    repo: string,
+    sha: string
+  ): Promise<string | null> {
+    const octokit = await this.getFallbackOctokit();
+    if (!octokit) return null;
+
+    try {
+      const { data } = await octokit.repos.getCommit({
+        owner,
+        repo,
+        ref: sha
+      });
+
+      return data.author?.login
+        ?? data.committer?.login
+        ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async createIssueComment(
+    owner: string,
+    repo: string,
+    issueNumber: number,
+    body: string,
+    actor?: string
+  ): Promise<number | null> {
+    const octokit = (actor ? this.getAgentOctokit(actor) : null)
+      ?? await this.getFallbackOctokit();
+    if (!octokit) return null;
+    const result = await octokit.issues.createComment({
+      owner,
+      repo,
+      issue_number: issueNumber,
+      body
+    });
+    return result.data.id ?? null;
+  }
+
+  async updateIssueComment(
+    owner: string,
+    repo: string,
+    commentId: number,
+    body: string,
+    actor?: string
+  ): Promise<void> {
+    const octokit = (actor ? this.getAgentOctokit(actor) : null)
+      ?? await this.getFallbackOctokit();
+    if (!octokit) return;
+    await octokit.issues.updateComment({
+      owner,
+      repo,
+      comment_id: commentId,
+      body
+    });
+  }
+
   async postComment(
     owner: string,
     repo: string,
@@ -193,15 +253,7 @@ export class GitHubActionAdapter {
     body: string,
     actor?: string
   ): Promise<void> {
-    const octokit = (actor ? this.getAgentOctokit(actor) : null)
-      ?? await this.getFallbackOctokit();
-    if (!octokit) return;
-    await octokit.issues.createComment({
-      owner,
-      repo,
-      issue_number: issueNumber,
-      body
-    });
+    await this.createIssueComment(owner, repo, issueNumber, body, actor);
   }
 }
 

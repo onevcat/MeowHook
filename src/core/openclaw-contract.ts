@@ -7,6 +7,7 @@ export const OpenClawHookRequestSchema = z.object({
   agentId: z.string().min(1),
   sessionKey: z.string().min(1).optional(),
   wakeMode: z.enum(["now", "next-heartbeat"]).default("now"),
+  sessionMode: z.enum(["isolated", "sticky"]).optional(),
   deliver: z.boolean().default(false),
   timeoutSeconds: z.number().int().positive().max(3600),
   callback: z.object({
@@ -50,6 +51,8 @@ type CiAutofixTarget = {
 type DiagnosticFooterContext = {
   executionAgentId: string;
   sessionKey: string;
+  sessionRef?: string;
+  sessionId?: string;
 };
 
 export function buildAgentInstruction(
@@ -84,16 +87,20 @@ export function buildAgentInstruction(
     `   If result is not exactly '${ghLoginForAccess}', STOP and report failure via callback (do not post as another user).`,
     "4) Use ONLY reply.targetRef as the writeback target.",
     "5) Append a compact diagnostics footer at the very end of the GitHub comment.",
-    "6) The diagnostics footer MUST use quote lines and include these exact lines:",
-    `   > 🧵 ${event.traceId}`,
-    `   > 🐾 ${logicalAgentId} → ${diagnostics?.executionAgentId ?? logicalAgentId}`,
-    `   > 🪝 ${diagnostics?.sessionKey ?? "hook:meowhook"}`,
-    "7) Keep the footer minimal. Use icons as labels and do not add extra textual labels like traceId/logicalAgent/executionAgent/hookSession.",
+    "6) The diagnostics footer MUST use quote lines and include these exact lines (🆔 should resolve from OPENCLAW_SESSION_ID when available):",
+    `   > 🧵 ${event.traceId} · 🐾 ${logicalAgentId} → ${diagnostics?.executionAgentId ?? logicalAgentId}`,
+    `   > 🪝 ${diagnostics?.sessionRef ?? diagnostics?.sessionKey ?? "hook:meowhook"}`,
+    `   > 🆔 ${diagnostics?.sessionId ?? "${OPENCLAW_SESSION_ID:-pending}"}`,
+    "7) Keep the footer minimal. Use icons as labels and do not add extra textual labels like traceId/logicalAgent/executionAgent/hookSession/sessionId.",
     "8) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
     "9) Do not ask MeowHook to post comments on your behalf.",
     "10) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",
     "11) For local repo work: first look under ~/Projects/<repo>. If not found locally, clone it before operating.",
     "12) It is STRICTLY FORBIDDEN to post with account onevcat for this automation path unless expected identity is onevcat.",
+    "13) Do not finish the task or produce your final answer until you have reached a terminal state: either the requested writeback is fully completed, or you are genuinely blocked with no safe next remediation step.",
+    "14) A failed intermediate command is NOT terminal if there is a clear next recovery step you can take right now.",
+    "15) Do not leave background exec/process work unresolved. If a command is still running or may emit a follow-up result, wait/poll for the terminal outcome before your final answer.",
+    ...buildTerminalHookResultContract(),
     "",
     "Recommended GitHub writeback steps:",
     target
@@ -166,8 +173,13 @@ function buildCiAutofixInstruction(
     "4) Push fix commits to the SAME branch, then wait for the next CI result.",
     "5) Retry up to max_rounds. Stop early if fixed or if there is no meaningful progress.",
     "6) Never force-push unless absolutely required and explicitly justified.",
-    "7) Do not ask MeowHook to comment for you; callback is automatic.",
-    "8) If exhausted, report root cause, what was tried, and the exact blocker.",
+    "7) MeowHook will maintain a single human-visible lifecycle comment for CI status on the related PR when possible.",
+    "8) Do not spend turns posting status-only comments. Only leave an extra PR comment if human attention is required, a blocker must be escalated, or a non-obvious tradeoff should be explained.",
+    "9) Do not finish the task or produce your final answer until you have reached a terminal state: CI is green, or you are genuinely blocked/exhausted with no safe next remediation step.",
+    "10) Do not emit a failure terminal result for an intermediate command error if a clear next remediation step exists (for example: auth fix, access fix, push retry, branch correction, or follow-up verification).",
+    "11) Do not leave background exec/process work unresolved. If a command is still running or may emit a follow-up result, wait/poll for the terminal outcome before your final answer.",
+    "12) If exhausted, report root cause, what was tried, and the exact blocker.",
+    ...buildTerminalHookResultContract(),
     "",
     "Recommended command sequence:",
     `- gh repo view ${target.owner}/${target.repo} --json viewerPermission --jq .viewerPermission`,
@@ -191,6 +203,19 @@ function buildCiAutofixInstruction(
       2
     )
   ].join("\n");
+}
+
+function buildTerminalHookResultContract(): string[] {
+  return [
+    "Terminal hook callback contract:",
+    "- Your final response for this hook task MUST end with exactly one machine-readable block using these tags:",
+    "  <openclaw_hook_result>",
+    '  {"status":"ok","summary":"brief terminal summary"}',
+    "  </openclaw_hook_result>",
+    "- Use status='ok' only when the task is actually complete.",
+    "- Use status='failed' only for a true terminal failure/blocker, and include an 'error' field.",
+    "- Put the block at the very end of your final response."
+  ];
 }
 
 function parseTargetRef(input: string):

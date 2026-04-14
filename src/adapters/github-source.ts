@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
 import type { CanonicalEvent } from "../types.js";
-import { buildPrompt, parseMentions } from "../core/mentions.js";
+import { buildPrompt, parseArgueCommand, parseMentions, stripMentions } from "../core/mentions.js";
 
 interface GitHubSender {
   login: string;
@@ -75,7 +75,8 @@ export class GitHubSourceAdapter {
     const commentId = payload.comment?.id ?? 0;
     const actor = resolveActor(payload, sourceEvent);
 
-    const replyTargetRef = ciAutofixRouting
+    const isWorkflowRunCompleted = sourceEvent === "workflow_run.completed";
+    const replyTargetRef = (ciAutofixRouting || isWorkflowRunCompleted)
       ? JSON.stringify({
           owner,
           repo,
@@ -124,13 +125,34 @@ export class GitHubSourceAdapter {
         .filter((x) => this.config.targetAgentLogins.map((s) => s.toLowerCase()).includes(x.toLowerCase()))
         .map((x) => resolveAgentId(x))
     )];
+
+    const promptWithLineBreaks = stripMentions(body, mentionedAgents);
+    const parsedArgue = parseArgueCommand(promptWithLineBreaks);
+
+    if (parsedArgue) {
+      return {
+        mentionedAgents,
+        targetAgents,
+        dispatch: this.config.defaultDispatch,
+        userPrompt: parsedArgue.task,
+        mode: "argue",
+        argue: {
+          task: parsedArgue.task,
+          ...(parsedArgue.action ? { action: parsedArgue.action } : {}),
+          ...(typeof parsedArgue.threshold === "number" ? { threshold: parsedArgue.threshold } : {}),
+          participants: targetAgents
+        }
+      };
+    }
+
     const userPrompt = buildPrompt(body, mentionedAgents);
 
     return {
       mentionedAgents,
       targetAgents,
       dispatch: this.config.defaultDispatch,
-      userPrompt
+      userPrompt,
+      mode: "default"
     };
   }
 
