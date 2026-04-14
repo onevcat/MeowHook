@@ -283,7 +283,7 @@ function normalizeTaskOutput(task: AgentTaskInput, candidate: unknown): AgentTas
     };
   }
 
-  const roundContent = getRoundContentSchema(task).parse(candidate);
+  const roundContent = getRoundContentSchema(task).parse(normalizeRoundCandidate(task, candidate));
   return {
     kind: "round",
     output: {
@@ -293,6 +293,37 @@ function normalizeTaskOutput(task: AgentTaskInput, candidate: unknown): AgentTas
       ...roundContent,
     } as any,
   };
+}
+
+function normalizeRoundCandidate(task: RoundTaskInput, candidate: unknown): unknown {
+  if (task.phase !== "initial") {
+    return candidate;
+  }
+
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return candidate;
+  }
+
+  const value = candidate as Record<string, unknown>;
+  const taskTitle = typeof value.taskTitle === "string" ? value.taskTitle.trim() : "";
+  if (taskTitle.length > 0) {
+    return candidate;
+  }
+
+  return {
+    ...value,
+    taskTitle: deriveInitialTaskTitle(task.prompt),
+  };
+}
+
+function deriveInitialTaskTitle(prompt: string): string {
+  const singleLine = prompt.replace(/\s+/g, " ").trim();
+  if (!singleLine) {
+    return "Argue task";
+  }
+
+  const maxChars = 60;
+  return singleLine.length > maxChars ? `${singleLine.slice(0, maxChars - 3)}...` : singleLine;
 }
 
 function getRoundContentSchema(task: RoundTaskInput) {

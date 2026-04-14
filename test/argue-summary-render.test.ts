@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { ArgueResult } from "@onevcat/argue";
 import type { CanonicalEvent } from "../src/types.js";
-import { renderArgueSummary } from "../src/core/argue/workflow.js";
+import { renderArgueSummary, renderOpenReportLink } from "../src/core/argue/workflow.js";
 
 function makeEvent(): CanonicalEvent {
   return {
@@ -177,6 +177,21 @@ describe("renderArgueSummary", () => {
 
     expect(body).toContain("- Participants: @onevtail, @onevclaw");
     expect(body).not.toContain("`main`");
+  });
+
+
+  test("renders Open Report link label instead of exposing naked URL line", () => {
+    const reportUrl = "https://argue.onev.cat/#v=1&d=abc123";
+    const body = renderArgueSummary({
+      event: makeEvent(),
+      result: makeResult(),
+      requiredResolvedRatio: 0.8,
+      reportUrl,
+    });
+
+    expect(body).toContain("### Report");
+    expect(body).toContain(`- 🔎 ${renderOpenReportLink(reportUrl)}`);
+    expect(body).not.toContain(`- ${reportUrl}`);
   });
 
   test("renders action prompt as code block and prints fullResponse instead of raw json", () => {
