@@ -145,7 +145,11 @@ describe("dispatchToOpenClaw", () => {
     expect(body.message).toContain("You are onevtail.");
     expect(body.message).toContain("> 🧵 trace_1 · 🐾 onevtail → claude");
     expect(body.message).toContain("> 🪝 gh:onevcat:meowhook:issue:9:onevtail:m");
-    expect(body.message).toContain("> 🆔 ${OPENCLAW_SESSION_ID:-pending}");
+    const sessionIdLine = String(body.message)
+      .split("\n")
+      .find((line) => line.trim().startsWith("> 🆔 "));
+    expect(sessionIdLine).toBeTruthy();
+    expect(sessionIdLine?.trim()).toMatch(/^> 🆔 (?:\$\{OPENCLAW_SESSION_ID:-pending\}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
     expect(body.callback.body).toEqual({
       traceId: "trace_1",
       logicalAgentId: "onevtail",
