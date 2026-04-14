@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach } from "vitest";
-import { parseMentions, buildPrompt } from "../src/core/mentions.js";
+import { parseMentions, buildPrompt, parseArgueCommand, stripMentions } from "../src/core/mentions.js";
 import { checkWhitelist } from "../src/core/auth.js";
 import { isDuplicate, __resetIdempotencyForTests } from "../src/core/idempotency.js";
 
@@ -12,6 +12,25 @@ describe("mentions", () => {
   test("build prompt removes mentioned agents", () => {
     const prompt = buildPrompt("@onevtail 帮我看看 @onevclaw 这个 PR", ["onevtail", "onevclaw"]);
     expect(prompt).toBe("帮我看看 这个 PR");
+  });
+
+  test("stripMentions keeps line breaks for command parsing", () => {
+    const prompt = stripMentions("@onevtail /argue\ntask: 给出方案\naction: 执行", ["onevtail"]);
+    expect(prompt).toBe(" /argue\ntask: 给出方案\naction: 执行");
+  });
+
+  test("parse /argue command with task/action/threshold", () => {
+    const parsed = parseArgueCommand("/argue\ntask: 比较两种 CI 修复方案\naction: 输出最终执行步骤\nthreshold: 0.75");
+    expect(parsed).toEqual({
+      task: "比较两种 CI 修复方案",
+      action: "输出最终执行步骤",
+      threshold: 0.75
+    });
+  });
+
+  test("parse /argue inline text as task", () => {
+    const parsed = parseArgueCommand("/argue 请先辩论是否需要回滚");
+    expect(parsed).toEqual({ task: "请先辩论是否需要回滚" });
   });
 });
 

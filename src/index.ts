@@ -14,10 +14,13 @@ import { createJob, finalizeJob, getTimedOutJobs, markAgentDone, setAgentSummary
 import { verifyWritebacks, WRITEBACK_CHECK_DELAY_MS } from "./core/writeback-verifier.js";
 import { decideRouting } from "./core/routing.js";
 import { agentToGithubLogin, buildCiAutofixLifecycleComment, type CiAutofixLifecycleTarget } from "./core/ci-autofix-lifecycle.js";
+import { resolveCiAutofixFallbackByHeadSha } from "./core/ci-autofix-fallback.js";
 import { z } from "zod";
 import { startGithubMentionPolling } from "./core/github-mention-poller.js";
 import { getPollingStatus } from "./core/polling-status.js";
 import { resolveLogicalAgentIdFromCallback } from "./core/callback-identity.js";
+import { runArgueWorkflow } from "./core/argue/workflow.js";
+import { settleArgueTaskFromCallback } from "./core/argue/delegate.js";
 import type { CanonicalEvent } from "./types.js";
 
 const config = loadConfig();
@@ -44,7 +47,12 @@ const AgentCallbackSchema = z.object({
   executionAgentId: z.string().min(1).optional(),
   ok: z.boolean(),
   error: z.string().optional(),
-  summary: z.string().optional()
+  summary: z.string().optional(),
+  outputText: z.string().optional(),
+  argueTaskId: z.string().min(1).optional(),
+  taskKind: z.enum(["round", "report", "action"]).optional(),
+  phase: z.enum(["initial", "debate", "final_vote"]).optional(),
+  round: z.number().int().min(0).optional(),
 });
 
 app.get("/healthz", async () => ({
@@ -74,6 +82,29 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
   if (!isSupportedEvent(event.source.eventType)) {
     logger.info({ traceId: event.traceId, eventType: event.source.eventType }, "unsupported github event action ignored");
     return reply.code(200).send({ ok: true, ignored: true });
+  }
+
+  if (!event.routing.targetAgents.length && event.source.eventType === "workflow_run.completed") {
+    const fallbackResolution = await resolveCiAutofixFallbackByHeadSha({
+      eventType: event.source.eventType,
+      payload: event.raw.payload,
+      targetAgentLogins: config.targetAgentLogins,
+      maxRounds: config.ciAutofixMaxRounds,
+      resolveCommitAuthorLogin: (owner, repo, headSha) => githubAction.getCommitAuthorLogin(owner, repo, headSha)
+    });
+
+    if (fallbackResolution) {
+      event.routing = fallbackResolution.routing;
+      event.reply.targetRef = fallbackResolution.replyTargetRef;
+      logger.info(
+        {
+          traceId: event.traceId,
+          resolvedAgent: fallbackResolution.resolvedAgentLogin,
+          source: fallbackResolution.source
+        },
+        "resolved ci autofix agent by head_sha fallback"
+      );
+    }
   }
 
   const idemKey = `${event.source.platform}:${event.source.deliveryId}:${event.source.eventType}`;
@@ -126,6 +157,77 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     }
     logger.info({ traceId: event.traceId, actor: event.actor.login, reason: routing.reason }, "marked invalid");
     return reply.code(200).send({ ok: true, ignored: true });
+  }
+
+  if (event.routing.mode === "argue") {
+    const reactionActor = resolveReactionActor(event);
+    const canReact = hasCommentTarget(event.reply.targetRef);
+    const workingReactionId = canReact
+      ? await safeWorkingReaction(
+        () => githubAction.markWorking(event, reactionActor ?? undefined),
+        logger,
+        event.traceId,
+      )
+      : null;
+
+    void runArgueWorkflow({ config, event, githubAction, logger })
+      .then(async ({ summary }) => {
+        if (workingReactionId) {
+          await safeReaction(
+            () => githubAction.clearReaction(event, workingReactionId, reactionActor ?? undefined),
+            logger,
+            event.traceId,
+            "clear-working",
+          );
+        }
+
+        if (canReact) {
+          await safeReaction(() => githubAction.markDone(event, reactionActor ?? undefined), logger, event.traceId, "done");
+        }
+
+        logger.info(
+          {
+            traceId: event.traceId,
+            actor: event.actor.login,
+            targets: event.routing.targetAgents,
+            summary: summary.slice(0, 200),
+          },
+          "argue workflow completed",
+        );
+      })
+      .catch(async (error) => {
+        if (workingReactionId) {
+          await safeReaction(
+            () => githubAction.clearReaction(event, workingReactionId, reactionActor ?? undefined),
+            logger,
+            event.traceId,
+            "clear-working",
+          );
+        }
+        if (canReact) {
+          await safeReaction(() => githubAction.markFailed(event, reactionActor ?? undefined), logger, event.traceId, "failed");
+        }
+
+        await notifyEscalation(
+          config,
+          "MeowHook: argue workflow failed",
+          JSON.stringify({ traceId: event.traceId, error: String(error) }, null, 2),
+        );
+
+        logger.error({ traceId: event.traceId, error }, "argue workflow failed");
+      });
+
+    logger.info(
+      {
+        traceId: event.traceId,
+        actor: event.actor.login,
+        targets: event.routing.targetAgents,
+        prompt: event.routing.userPrompt.slice(0, 200),
+      },
+      "argue workflow accepted and started",
+    );
+
+    return reply.code(200).send({ ok: true, traceId: event.traceId, mode: "argue" });
   }
 
   const reactionActor = resolveReactionActor(event);
@@ -214,6 +316,11 @@ app.post("/callbacks/agent-status", async (request, reply) => {
   }
 
   const payload = parsed.data;
+
+  if (settleArgueTaskFromCallback(payload)) {
+    return reply.code(200).send({ ok: true, argue: true });
+  }
+
   const logicalAgentId = resolveLogicalAgentIdFromCallback(payload);
   const job = markAgentDone(payload.traceId, logicalAgentId, payload.ok);
   if (payload.summary) {
