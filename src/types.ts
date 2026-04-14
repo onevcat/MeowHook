@@ -1,4 +1,12 @@
 export type DispatchMode = "parallel" | "sequential";
+export type RoutingMode = "default" | "argue";
+
+export interface ArgueRoutingIntent {
+  task: string;
+  action?: string;
+  threshold?: number;
+  participants: string[];
+}
 
 export interface CanonicalEvent {
   traceId: string;
@@ -19,6 +27,8 @@ export interface CanonicalEvent {
     targetAgents: string[];
     dispatch: DispatchMode;
     userPrompt: string;
+    mode?: RoutingMode;
+    argue?: ArgueRoutingIntent;
   };
   reply: {
     platform: string;

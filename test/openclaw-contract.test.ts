@@ -34,17 +34,24 @@ describe("buildAgentInstruction", () => {
 
     const instruction = buildAgentInstruction(makeEvent(targetRef), "onevtail", {
       executionAgentId: "claude",
-      sessionKey: "hook:meowhook:onevtail-acp"
+      sessionKey: "hook:meowhook:onevtail-acp",
+      sessionRef: "gh:onevcat:meowhook:issue:123:onevtail:m202604",
+      sessionId: "123e4567-e89b-12d3-a456-426614174000"
     });
 
     expect(instruction).toContain("Append a compact diagnostics footer at the very end of the GitHub comment");
     expect(instruction).toContain("> 🧵 trace_1");
-    expect(instruction).toContain("> 🐾 onevtail → claude");
-    expect(instruction).toContain("> 🪝 hook:meowhook:onevtail-acp");
+    expect(instruction).toContain("> 🧵 trace_1 · 🐾 onevtail → claude");
+    expect(instruction).toContain("> 🪝 gh:onevcat:meowhook:issue:123:onevtail:m202604");
+    expect(instruction).toContain("> 🆔 123e4567-e89b-12d3-a456-426614174000");
+    expect(instruction).toContain("Do not finish the task or produce your final answer until you have reached a terminal state");
+    expect(instruction).toContain("Do not leave background exec/process work unresolved");
+    expect(instruction).toContain("<openclaw_hook_result>");
     expect(instruction).not.toContain("runtimeModel");
     expect(instruction).not.toContain("logicalAgent:");
     expect(instruction).not.toContain("executionAgent:");
     expect(instruction).not.toContain("hookSession:");
+    expect(instruction).not.toContain("sessionId:");
   });
 
   test("builds CI autofix contract for workflow_run target", () => {
@@ -69,5 +76,9 @@ describe("buildAgentInstruction", () => {
     expect(instruction).toContain("workflow_run_id: 9527");
     expect(instruction).toContain("max_rounds: 3");
     expect(instruction).toContain("gh run view 9527");
+    expect(instruction).toContain("single human-visible lifecycle comment for CI status");
+    expect(instruction).toContain("Do not spend turns posting status-only comments");
+    expect(instruction).toContain("Do not emit a failure terminal result for an intermediate command error if a clear next remediation step exists");
+    expect(instruction).toContain("<openclaw_hook_result>");
   });
 });

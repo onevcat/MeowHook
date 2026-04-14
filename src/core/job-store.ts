@@ -1,5 +1,13 @@
 import type { CanonicalEvent } from "../types.js";
 
+export interface CiAutofixCommentRef {
+  owner: string;
+  repo: string;
+  issueNumber: number;
+  commentId: number;
+  actor: string;
+}
+
 export interface JobState {
   traceId: string;
   pending: Set<string>;
@@ -9,6 +17,7 @@ export interface JobState {
   event: CanonicalEvent;
   workingReactionId: number | null;
   workingReactionActor: string | null;
+  ciAutofixComments: CiAutofixCommentRef[];
   createdAt: number;
   deadlineAt: number;
 }
@@ -22,6 +31,7 @@ export function createJob(
   workingReactionId: number | null,
   workingReactionActor: string | null,
   timeoutSeconds: number,
+  ciAutofixComments: CiAutofixCommentRef[] = [],
   graceSeconds = 30
 ): void {
   jobs.set(traceId, {
@@ -33,6 +43,7 @@ export function createJob(
     event,
     workingReactionId,
     workingReactionActor,
+    ciAutofixComments,
     createdAt: Date.now(),
     deadlineAt: Date.now() + (timeoutSeconds + graceSeconds) * 1000
   });
