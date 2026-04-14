@@ -1,10 +1,21 @@
+import { execFile } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { ArgueEngine, DefaultWaitCoordinator, MemorySessionStore, type ArgueResult } from "@onevcat/argue";
 import type { Logger } from "pino";
+import { GitHubActionAdapter } from "../../adapters/github-action.js";
 import type { AppConfig } from "../../config.js";
 import type { CanonicalEvent } from "../../types.js";
-import { GitHubActionAdapter } from "../../adapters/github-action.js";
 import { agentToGithubLogin } from "../ci-autofix-lifecycle.js";
+import { expandHome } from "../secrets.js";
 import { OpenClawArgueDelegate } from "./delegate.js";
+
+const execFileAsync = promisify(execFile);
+const ARGUE_RESULTS_ROOT = expandHome("~/.openclaw/data/meowhook/argue-results");
+const VIEWER_COMMAND = "argue";
+const VIEWER_URL_MAX_CHARS_FOR_COMMENT = 60_000;
+const GITHUB_COMMENT_BODY_MAX_CHARS = 65_536;
 
 type ParsedCommentTarget = {
   owner: string;
@@ -64,12 +75,50 @@ export async function runArgueWorkflow(params: {
     context: buildArgueContext(event),
   });
 
-  const summary = renderArgueSummary({
+  const reportArtifact = await persistArgueReportAndResolveViewerUrl({
+    event,
+    result,
+    logger,
+  });
+
+  let summary = renderArgueSummary({
     event,
     result,
     requiredResolvedRatio: 0.8,
     actionPrompt: argue.action,
+    reportUrl: reportArtifact.viewerUrl,
   });
+
+  if (summary.length > GITHUB_COMMENT_BODY_MAX_CHARS && reportArtifact.viewerUrl) {
+    logger.warn(
+      {
+        traceId: event.traceId,
+        summaryLength: summary.length,
+        maxChars: GITHUB_COMMENT_BODY_MAX_CHARS,
+      },
+      "argue summary exceeds github limit with report link; retry without link",
+    );
+
+    summary = renderArgueSummary({
+      event,
+      result,
+      requiredResolvedRatio: 0.8,
+      actionPrompt: argue.action,
+    });
+  }
+
+  if (summary.length > GITHUB_COMMENT_BODY_MAX_CHARS) {
+    logger.warn(
+      {
+        traceId: event.traceId,
+        summaryLength: summary.length,
+        maxChars: GITHUB_COMMENT_BODY_MAX_CHARS,
+      },
+      "argue summary still exceeds github limit; truncate before writeback",
+    );
+
+    summary = `${summary.slice(0, GITHUB_COMMENT_BODY_MAX_CHARS - 128)}\n\n...(truncated by MeowHook: comment exceeded GitHub limit)`;
+  }
 
   await postArgueSummaryComment({
     githubAction,
@@ -105,8 +154,9 @@ export function renderArgueSummary(params: {
   result: ArgueResult;
   requiredResolvedRatio: number;
   actionPrompt?: string;
+  reportUrl?: string;
 }): string {
-  const { event, result, requiredResolvedRatio, actionPrompt } = params;
+  const { event, result, requiredResolvedRatio, actionPrompt, reportUrl } = params;
   const totalClaims = result.claimResolutions.length;
   const resolvedClaims = result.claimResolutions.filter((item) => item.status === "resolved").length;
   const unresolvedClaims = totalClaims - resolvedClaims;
@@ -114,7 +164,7 @@ export function renderArgueSummary(params: {
   const passGate = resolvedRatio >= requiredResolvedRatio;
 
   const lines: string[] = [
-    `## 🤖 Argue 研判结果`,
+    "## 🤖 Argue 研判结果",
     "",
     `- Trace: \`${event.traceId}\``,
     `- Session status: **${result.status}**`,
@@ -125,14 +175,14 @@ export function renderArgueSummary(params: {
     `- Claims: ${resolvedClaims}/${totalClaims} resolved, ${unresolvedClaims} unresolved`,
     `- Verdict: **${passGate ? "pass" : "needs-review"}**`,
     "",
-    `### Representative`,
+    "### Representative",
     `- Agent: \`${result.representative.participantId}\``,
     `- Score: ${result.representative.score.toFixed(2)}`,
     "",
-    `### Summary`,
+    "### Summary",
     result.report.finalSummary,
     "",
-    `### All claims`,
+    "### All claims",
   ];
 
   const claimsById = new Map(result.finalClaims.map((claim) => [claim.claimId, claim]));
@@ -167,12 +217,116 @@ export function renderArgueSummary(params: {
     lines.push("");
   }
 
+  if (reportUrl) {
+    lines.push("### Report");
+    lines.push(`- 🔎 ${renderOpenReportLink(reportUrl)}`);
+    lines.push("");
+  }
+
   lines.push("---");
   lines.push(`> 🧵 ${event.traceId}`);
-  lines.push(`> 🐾 MeowHook Argue`);
-  lines.push(`> ⚙️ Powered by [onevcat/argue engine](https://github.com/onevcat/argue)`);
+  lines.push("> 🐾 MeowHook Argue");
+  lines.push("> ⚙️ Powered by [onevcat/argue engine](https://github.com/onevcat/argue)");
 
   return lines.join("\n");
+}
+
+export function renderOpenReportLink(reportUrl: string): string {
+  return `[Open Report](<${reportUrl}>)`;
+}
+
+export function extractViewerUrlFromArgueOutput(output: string): string | null {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    if (!line.startsWith("http://") && !line.startsWith("https://")) {
+      continue;
+    }
+
+    try {
+      // eslint-disable-next-line no-new
+      new URL(line);
+      return line;
+    } catch {
+      // continue scanning
+    }
+  }
+
+  return null;
+}
+
+async function persistArgueReportAndResolveViewerUrl(params: {
+  event: CanonicalEvent;
+  result: ArgueResult;
+  logger: Logger;
+}): Promise<{ resultPath: string; viewerUrl?: string }> {
+  const runDir = join(ARGUE_RESULTS_ROOT, sanitizePathSegment(params.result.requestId || params.event.traceId));
+  await mkdir(runDir, { recursive: true });
+
+  const resultPath = join(runDir, "result.json");
+  await writeFile(resultPath, `${JSON.stringify(params.result, null, 2)}\n`, "utf8");
+
+  const viewerUrl = await resolveViewerUrl({
+    resultPath,
+    traceId: params.event.traceId,
+    logger: params.logger,
+  });
+
+  if (!viewerUrl) {
+    return { resultPath };
+  }
+
+  if (viewerUrl.length > VIEWER_URL_MAX_CHARS_FOR_COMMENT) {
+    params.logger.warn(
+      {
+        traceId: params.event.traceId,
+        urlChars: viewerUrl.length,
+        maxChars: VIEWER_URL_MAX_CHARS_FOR_COMMENT,
+      },
+      "argue viewer url too long for comment embedding; skip report link",
+    );
+    return { resultPath };
+  }
+
+  return { resultPath, viewerUrl };
+}
+
+async function resolveViewerUrl(params: {
+  resultPath: string;
+  traceId: string;
+  logger: Logger;
+}): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      VIEWER_COMMAND,
+      ["view", "--no-open", "--result", params.resultPath],
+      {
+        timeout: 30_000,
+        maxBuffer: 2 * 1024 * 1024,
+      },
+    );
+
+    const url = extractViewerUrlFromArgueOutput(stdout);
+    if (!url) {
+      params.logger.warn(
+        { traceId: params.traceId, resultPath: params.resultPath },
+        "argue view returned no URL; skip report link",
+      );
+      return null;
+    }
+
+    return url;
+  } catch (error) {
+    params.logger.warn(
+      { traceId: params.traceId, resultPath: params.resultPath, error },
+      "argue view failed; skip report link",
+    );
+    return null;
+  }
 }
 
 async function postArgueSummaryComment(params: {
@@ -286,4 +440,14 @@ function parseCommentTarget(targetRef: string): ParsedCommentTarget | null {
   } catch {
     return null;
   }
+}
+
+function sanitizePathSegment(input: string): string {
+  const normalized = input
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  return normalized || `argue-${Date.now()}`;
 }
