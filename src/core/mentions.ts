@@ -22,7 +22,7 @@ export function buildPrompt(text: string, mentionedAgents: string[]): string {
 }
 
 export function parseArgueCommand(textWithoutMentions: string): ParsedArgueCommand | null {
-  const commandMatch = /\/argue\b/i.exec(textWithoutMentions);
+  const commandMatch = /^\s*\/argue(?=\s|$)/i.exec(textWithoutMentions);
   if (!commandMatch || commandMatch.index < 0) {
     return null;
   }
