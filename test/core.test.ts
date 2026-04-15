@@ -32,6 +32,24 @@ describe("mentions", () => {
     const parsed = parseArgueCommand("/argue 请先辩论是否需要回滚");
     expect(parsed).toEqual({ task: "请先辩论是否需要回滚" });
   });
+
+  test("does not parse /argue inside path text", () => {
+    const parsed = parseArgueCommand("README 和 skills/argue/SKILL.md 都要更新");
+    expect(parsed).toBeNull();
+  });
+
+  test("requires whitespace after /argue token", () => {
+    const parsed = parseArgueCommand("/argue看一下这个问题");
+    expect(parsed).toBeNull();
+  });
+
+  test("parse action block with multiline content", () => {
+    const parsed = parseArgueCommand(["/argue", "task: 先判断是否需要回滚", "action: 输出 patch list", "并给出验证步骤"].join("\n"));
+    expect(parsed).toEqual({
+      task: "先判断是否需要回滚",
+      action: "输出 patch list\n并给出验证步骤"
+    });
+  });
 });
 
 describe("auth", () => {
