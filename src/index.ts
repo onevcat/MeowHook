@@ -5,6 +5,7 @@ import sensible from "@fastify/sensible";
 import pino, { type Logger } from "pino";
 import { loadConfig } from "./config.js";
 import { GitHubSourceAdapter } from "./adapters/github-source.js";
+import { LinearSourceAdapter } from "./adapters/linear-source.js";
 import { GitHubActionAdapter } from "./adapters/github-action.js";
 import { isDuplicate } from "./core/idempotency.js";
 import { checkWhitelist } from "./core/auth.js";
@@ -36,6 +37,7 @@ await app.register(rawBody, {
 await app.register(sensible);
 
 const githubSource = new GitHubSourceAdapter(config);
+const linearSource = new LinearSourceAdapter(config);
 const githubAction = new GitHubActionAdapter(config);
 const activeCiAutofixKeys = new Set<string>();
 const traceToCiAutofixKey = new Map<string, string>();
@@ -79,7 +81,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
   }
 
   const event = githubSource.parse(request, rawBody);
-  if (!isSupportedEvent(event.source.eventType)) {
+  if (!isSupportedGithubEvent(event.source.eventType)) {
     logger.info({ traceId: event.traceId, eventType: event.source.eventType }, "unsupported github event action ignored");
     return reply.code(200).send({ ok: true, ignored: true });
   }
@@ -303,6 +305,111 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
   return reply.code(200).send({ ok: true, traceId: event.traceId });
 });
 
+app.post("/webhooks/linear", { config: { rawBody: true } }, async (request, reply) => {
+  if (!config.linearWebhookSecret) {
+    logger.warn({ traceId: "n/a" }, "linear webhook received but LINEAR_WEBHOOK_SECRET is not configured");
+    return reply.code(503).send({ ok: false, reason: "linear_webhook_secret_not_configured" });
+  }
+
+  const rawBody = ((request as FastifyRequest & { rawBody?: string }).rawBody ?? "");
+  if (!rawBody) {
+    logger.warn({ ip: request.ip }, "missing raw body");
+    return reply.code(400).send({ ok: false, reason: "missing_raw_body" });
+  }
+
+  const signature = request.headers["linear-signature"] as string | undefined;
+  const verified = linearSource.verify(rawBody, signature);
+  if (!verified) {
+    logger.warn({ ip: request.ip }, "linear signature verification failed");
+    return reply.code(401).send({ ok: false });
+  }
+
+  if (!linearSource.canHandle(request)) {
+    return reply.code(400).send({ ok: false, reason: "unsupported_event" });
+  }
+
+  const event = linearSource.parse(request, rawBody);
+  if (!isSupportedLinearEvent(event.source.eventType)) {
+    logger.info({ traceId: event.traceId, eventType: event.source.eventType }, "unsupported linear event action ignored");
+    return reply.code(200).send({ ok: true, ignored: true });
+  }
+
+  const idemKey = `${event.source.platform}:${event.source.deliveryId}:${event.source.eventType}`;
+  if (isDuplicate(idemKey)) {
+    logger.info({ traceId: event.traceId, idemKey }, "duplicate delivery ignored");
+    return reply.code(200).send({ ok: true, duplicate: true });
+  }
+
+  const semanticEventKey = buildSemanticEventKey(event);
+  if (semanticEventKey && isDuplicate(`semantic:${semanticEventKey}`)) {
+    logger.info({ traceId: event.traceId, semanticEventKey }, "duplicate semantic event ignored");
+    return reply.code(200).send({ ok: true, duplicate: true, semantic: true });
+  }
+
+  const auth = checkWhitelist(event.actor.login, config.allowedLinearUsers);
+  if (!auth.allowed) {
+    logger.info({
+      traceId: event.traceId,
+      actor: event.actor.login,
+      reason: auth.reason,
+      mentionedAgents: event.routing.mentionedAgents,
+      userPrompt: event.routing.userPrompt.slice(0, 200)
+    }, "linear request denied by whitelist");
+
+    return reply.code(200).send({ ok: true, denied: true });
+  }
+
+  const routing = decideRouting(event);
+  if (routing.action === "silent_ignore") {
+    logger.info({ traceId: event.traceId, actor: event.actor.login, reason: routing.reason }, "silently ignored");
+    return reply.code(200).send({ ok: true, ignored: true });
+  }
+  if (routing.action === "mark_invalid") {
+    logger.info({ traceId: event.traceId, actor: event.actor.login, reason: routing.reason }, "marked invalid");
+    return reply.code(200).send({ ok: true, ignored: true });
+  }
+
+  const result = await dispatchToOpenClaw(config, event);
+  if (!result.accepted) {
+    await notifyEscalation(
+      config,
+      "MeowHook: OpenClaw dispatch failed (Linear)",
+      JSON.stringify({ traceId: event.traceId, errors: result.errors }, null, 2)
+    );
+
+    logger.error({ traceId: event.traceId, errors: result.errors }, "all linear agent dispatches failed");
+    return reply.code(500).send({ ok: false });
+  }
+
+  if (result.errors.length > 0) {
+    await notifyEscalation(
+      config,
+      "MeowHook: partial dispatch failure (Linear)",
+      JSON.stringify({ traceId: event.traceId, errors: result.errors }, null, 2)
+    );
+  }
+
+  createJob(
+    event.traceId,
+    result.succeededAgents,
+    event,
+    null,
+    null,
+    config.openclawHookTimeoutSeconds,
+    []
+  );
+
+  logger.info({
+    traceId: event.traceId,
+    actor: event.actor.login,
+    targets: event.routing.targetAgents,
+    runningAgents: result.succeededAgents,
+    prompt: event.routing.userPrompt.slice(0, 200)
+  }, "linear request accepted and dispatched; waiting agent callbacks");
+
+  return reply.code(200).send({ ok: true, traceId: event.traceId });
+});
+
 app.post("/callbacks/agent-status", async (request, reply) => {
   const token = request.headers["x-meowhook-callback-token"];
   if (token !== config.agentCallbackToken) {
@@ -436,10 +543,16 @@ app.listen({ host: config.host, port: config.port })
     process.exit(1);
   });
 
-function isSupportedEvent(eventType: string): boolean {
+function isSupportedGithubEvent(eventType: string): boolean {
   return eventType === "issue_comment.created"
     || eventType === "pull_request_review_comment.created"
     || eventType === "workflow_run.completed";
+}
+
+function isSupportedLinearEvent(eventType: string): boolean {
+  return eventType === "comment.create"
+    || eventType === "issue.create"
+    || eventType === "issue.update";
 }
 
 function resolveReactionActor(event: { routing: { targetAgents: string[]; mentionedAgents: string[] } }): string | null {
@@ -514,10 +627,37 @@ function buildSemanticEventKey(event: {
     const target = JSON.parse(event.reply.targetRef) as {
       owner?: string;
       repo?: string;
-      commentId?: number;
+      commentId?: number | string;
       workflowRunId?: number;
       ciAutofix?: boolean;
+      platform?: string;
+      issueId?: string;
+      issueIdentifier?: string;
+      commentIdStr?: string;
+      commentIdText?: string;
+      comment_id?: string;
+      comment?: { id?: string };
     };
+
+    if (target.platform === "linear") {
+      const issueRef = target.issueIdentifier ?? target.issueId;
+      if (!issueRef) return null;
+      const linearCommentId =
+        (typeof target.commentId === "string" ? target.commentId : undefined)
+        ?? target.commentIdStr
+        ?? target.commentIdText
+        ?? target.comment_id
+        ?? target.comment?.id;
+
+      return [
+        event.source.platform,
+        event.source.eventType,
+        issueRef,
+        String(linearCommentId ?? "no-comment"),
+        event.actor.login.toLowerCase(),
+        event.routing.userPrompt.trim().toLowerCase(),
+      ].join(":");
+    }
 
     if (!target.owner || !target.repo) return null;
 

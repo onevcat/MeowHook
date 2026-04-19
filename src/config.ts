@@ -8,6 +8,9 @@ const EnvSchema = z.object({
   GITHUB_WEBHOOK_SECRET: z.string().optional(),
   GITHUB_WEBHOOK_SECRET_FILE: z.string().optional(),
 
+  LINEAR_WEBHOOK_SECRET: z.string().optional(),
+  LINEAR_WEBHOOK_SECRET_FILE: z.string().optional(),
+
   // Optional PAT fallback. Prefer GitHub App auth.
   GITHUB_TOKEN: z.string().optional(),
   GITHUB_APP_ID: z.coerce.number().int().positive().optional(),
@@ -16,6 +19,7 @@ const EnvSchema = z.object({
   GITHUB_PRIVATE_KEY_PATH: z.string().optional(),
 
   ALLOWED_GITHUB_USERS: z.string().default("onevcat"),
+  ALLOWED_LINEAR_USERS: z.string().default("onevcat"),
   DENY_MODE: z.enum(["silent", "reaction"]).default("silent"),
 
   REACTIONS_ENABLED: z
@@ -62,6 +66,8 @@ export function loadConfig() {
     throw new Error("Missing GitHub webhook secret. Set GITHUB_WEBHOOK_SECRET or GITHUB_WEBHOOK_SECRET_FILE.");
   }
 
+  const linearWebhookSecret = readSecretValue(env.LINEAR_WEBHOOK_SECRET, env.LINEAR_WEBHOOK_SECRET_FILE);
+
   const githubPrivateKey = normalizePrivateKey(
     readSecretValue(env.GITHUB_PRIVATE_KEY, env.GITHUB_PRIVATE_KEY_PATH)
   );
@@ -71,6 +77,7 @@ export function loadConfig() {
     host: env.HOST,
 
     githubWebhookSecret,
+    linearWebhookSecret,
     githubToken: env.GITHUB_TOKEN,
 
     githubAppId: env.GITHUB_APP_ID,
@@ -78,6 +85,7 @@ export function loadConfig() {
     githubPrivateKey,
 
     allowedGithubUsers: splitCsv(env.ALLOWED_GITHUB_USERS),
+    allowedLinearUsers: splitCsv(env.ALLOWED_LINEAR_USERS),
     denyMode: env.DENY_MODE,
     reactionsEnabled: env.REACTIONS_ENABLED,
 

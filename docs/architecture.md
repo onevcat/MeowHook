@@ -18,7 +18,7 @@ MeowHook 的 webhook 层保持“薄”：
 6. Action Adapter（回写来源平台）
 7. Audit & Observability
 
-当前 Phase 1 只实现 GitHub，但抽象可扩展到其他平台。
+当前已实现 GitHub + Linear，但抽象仍可扩展到其他平台。
 
 ---
 
@@ -205,13 +205,14 @@ export interface AgentResult {
 
 ---
 
-## 8. Phase 1（GitHub only）
+## 8. 实现状态（GitHub + Linear）
 
 当前实现范围：
 
 - `GitHubSourceAdapter`
+- `LinearSourceAdapter`
 - `GitHubActionAdapter`
-- `WhitelistAuth(github: ["onevcat"])`
+- `WhitelistAuth(github/linear: ["onevcat"])`
 - `OpenClawExecutor`
 
 其余平台暂不实现，但接口保持兼容。

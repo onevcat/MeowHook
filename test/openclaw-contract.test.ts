@@ -25,6 +25,48 @@ function makeEvent(targetRef: string): CanonicalEvent {
 }
 
 describe("buildAgentInstruction", () => {
+  test("builds Linear writeback contract with agent marker", () => {
+    const event: CanonicalEvent = {
+      traceId: "trace_linear_1",
+      receivedAt: new Date().toISOString(),
+      source: {
+        platform: "linear",
+        eventType: "comment.create",
+        signatureValid: true,
+        deliveryId: "l1",
+      },
+      actor: { login: "onevcat" },
+      routing: {
+        mentionedAgents: ["onevpaw"],
+        targetAgents: ["onevpaw"],
+        dispatch: "sequential",
+        userPrompt: "请调查并修复",
+      },
+      reply: {
+        platform: "linear",
+        targetRef: JSON.stringify({
+          platform: "linear",
+          issueId: "b2ac9db3-6ec0-4d77-8d95-0f65b4df7230",
+          issueIdentifier: "CLAW-22",
+          issueTitle: "Example issue",
+          issueUrl: "https://linear.app/onevcat/issue/CLAW-22/example",
+          commentId: "cmt-1",
+        }),
+      },
+      raw: { headers: {}, payload: {} },
+    };
+
+    const instruction = buildAgentInstruction(event, "onevpaw", {
+      executionAgentId: "onevpaw",
+      sessionKey: "hook:meowhook:onevpaw",
+    });
+
+    expect(instruction).toContain("Task source: Linear webhook");
+    expect(instruction).toContain("linear issue comment add \"CLAW-22\" --body-file /tmp/mh-linear-reply.md");
+    expect(instruction).toContain("via onevpaw · trace trace_linear_1");
+    expect(instruction).toContain("<openclaw_hook_result>");
+  });
+
   test("builds diagnostic footer contract for comment writebacks", () => {
     const targetRef = JSON.stringify({
       owner: "onevcat",
