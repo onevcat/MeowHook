@@ -15,7 +15,7 @@ export interface JobState {
   failed: Set<string>;
   summaries: Map<string, string>;
   event: CanonicalEvent;
-  workingReactionId: number | null;
+  workingReactionId: number | string | null;
   workingReactionActor: string | null;
   ciAutofixComments: CiAutofixCommentRef[];
   createdAt: number;
@@ -28,7 +28,7 @@ export function createJob(
   traceId: string,
   agents: string[],
   event: CanonicalEvent,
-  workingReactionId: number | null,
+  workingReactionId: number | string | null,
   workingReactionActor: string | null,
   timeoutSeconds: number,
   ciAutofixComments: CiAutofixCommentRef[] = [],

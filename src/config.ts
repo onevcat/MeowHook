@@ -10,6 +10,8 @@ const EnvSchema = z.object({
 
   LINEAR_WEBHOOK_SECRET: z.string().optional(),
   LINEAR_WEBHOOK_SECRET_FILE: z.string().optional(),
+  LINEAR_API_TOKEN: z.string().optional(),
+  LINEAR_API_TOKEN_FILE: z.string().optional(),
 
   // Optional PAT fallback. Prefer GitHub App auth.
   GITHUB_TOKEN: z.string().optional(),
@@ -67,6 +69,7 @@ export function loadConfig() {
   }
 
   const linearWebhookSecret = readSecretValue(env.LINEAR_WEBHOOK_SECRET, env.LINEAR_WEBHOOK_SECRET_FILE);
+  const linearApiToken = readSecretValue(env.LINEAR_API_TOKEN, env.LINEAR_API_TOKEN_FILE);
 
   const githubPrivateKey = normalizePrivateKey(
     readSecretValue(env.GITHUB_PRIVATE_KEY, env.GITHUB_PRIVATE_KEY_PATH)
@@ -78,6 +81,7 @@ export function loadConfig() {
 
     githubWebhookSecret,
     linearWebhookSecret,
+    linearApiToken,
     githubToken: env.GITHUB_TOKEN,
 
     githubAppId: env.GITHUB_APP_ID,
