@@ -7,6 +7,7 @@ import { loadConfig } from "./config.js";
 import { GitHubSourceAdapter } from "./adapters/github-source.js";
 import { LinearSourceAdapter } from "./adapters/linear-source.js";
 import { GitHubActionAdapter } from "./adapters/github-action.js";
+import { LinearActionAdapter } from "./adapters/linear-action.js";
 import { isDuplicate } from "./core/idempotency.js";
 import { checkWhitelist } from "./core/auth.js";
 import { dispatchToOpenClaw } from "./core/openclaw-executor.js";
@@ -39,6 +40,7 @@ await app.register(sensible);
 const githubSource = new GitHubSourceAdapter(config);
 const linearSource = new LinearSourceAdapter(config);
 const githubAction = new GitHubActionAdapter(config);
+const linearAction = new LinearActionAdapter(config);
 const activeCiAutofixKeys = new Set<string>();
 const traceToCiAutofixKey = new Map<string, string>();
 
@@ -389,11 +391,17 @@ app.post("/webhooks/linear", { config: { rawBody: true } }, async (request, repl
     );
   }
 
+  const linearWorkingReactionId = await safeLinearWorkingReaction(
+    () => linearAction.markWorking(event),
+    logger,
+    event.traceId
+  );
+
   createJob(
     event.traceId,
     result.succeededAgents,
     event,
-    null,
+    linearWorkingReactionId,
     null,
     config.openclawHookTimeoutSeconds,
     []
@@ -465,7 +473,10 @@ app.post("/callbacks/agent-status", async (request, reply) => {
   }
 
   if (job.pending.size === 0) {
-    if (job.workingReactionId) {
+    const isGithub = job.event.source.platform === "github";
+    const isLinear = job.event.source.platform === "linear";
+
+    if (isGithub && typeof job.workingReactionId === "number") {
       const workingReactionId = job.workingReactionId;
       await safeReaction(
         () => githubAction.clearReaction(job.event, workingReactionId, job.workingReactionActor ?? undefined),
@@ -475,8 +486,17 @@ app.post("/callbacks/agent-status", async (request, reply) => {
       );
     }
 
-    const canReact = hasCommentTarget(job.event.reply.targetRef);
-    if (canReact) {
+    if (isLinear && typeof job.workingReactionId === "string") {
+      await safeLinearReaction(
+        () => linearAction.clearReaction(job.event, job.workingReactionId as string),
+        logger,
+        payload.traceId,
+        "clear-working"
+      );
+    }
+
+    const canGithubReact = isGithub && hasCommentTarget(job.event.reply.targetRef);
+    if (canGithubReact) {
       if (job.failed.size === 0) {
         await safeReaction(
           () => githubAction.markDone(job.event, job.workingReactionActor ?? undefined),
@@ -487,6 +507,24 @@ app.post("/callbacks/agent-status", async (request, reply) => {
       } else {
         await safeReaction(
           () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
+          logger,
+          payload.traceId,
+          "failed"
+        );
+      }
+    }
+
+    if (isLinear) {
+      if (job.failed.size === 0) {
+        await safeLinearReaction(
+          () => linearAction.markDone(job.event),
+          logger,
+          payload.traceId,
+          "done"
+        );
+      } else {
+        await safeLinearReaction(
+          () => linearAction.markFailed(job.event),
           logger,
           payload.traceId,
           "failed"
@@ -575,7 +613,10 @@ async function handleTimedOutJobs(): Promise<void> {
       "job timed out waiting for agent callbacks"
     );
 
-    if (job.workingReactionId) {
+    const isGithub = job.event.source.platform === "github";
+    const isLinear = job.event.source.platform === "linear";
+
+    if (isGithub && typeof job.workingReactionId === "number") {
       const workingReactionId = job.workingReactionId;
       await safeReaction(
         () => githubAction.clearReaction(job.event, workingReactionId, job.workingReactionActor ?? undefined),
@@ -585,9 +626,27 @@ async function handleTimedOutJobs(): Promise<void> {
       );
     }
 
-    if (hasCommentTarget(job.event.reply.targetRef)) {
+    if (isLinear && typeof job.workingReactionId === "string") {
+      await safeLinearReaction(
+        () => linearAction.clearReaction(job.event, job.workingReactionId as string),
+        logger,
+        job.traceId,
+        "clear-working"
+      );
+    }
+
+    if (isGithub && hasCommentTarget(job.event.reply.targetRef)) {
       await safeReaction(
         () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
+        logger,
+        job.traceId,
+        "failed"
+      );
+    }
+
+    if (isLinear) {
+      await safeLinearReaction(
+        () => linearAction.markFailed(job.event),
         logger,
         job.traceId,
         "failed"
@@ -767,6 +826,32 @@ async function safeWorkingReaction(
     return await run();
   } catch (error) {
     logger.warn({ traceId, phase: "working", error }, "reaction update failed; continuing");
+    return null;
+  }
+}
+
+async function safeLinearReaction(
+  run: () => Promise<void>,
+  logger: Logger,
+  traceId: string,
+  phase: "working" | "done" | "failed" | "clear-working",
+): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    logger.warn({ traceId, phase, error }, "linear reaction update failed; continuing");
+  }
+}
+
+async function safeLinearWorkingReaction(
+  run: () => Promise<string | null>,
+  logger: Logger,
+  traceId: string,
+): Promise<string | null> {
+  try {
+    return await run();
+  } catch (error) {
+    logger.warn({ traceId, phase: "working", error }, "linear reaction update failed; continuing");
     return null;
   }
 }

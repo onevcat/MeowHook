@@ -43,7 +43,7 @@ GITHUB_WEBHOOK_SECRET=... npm run smoke:github
 - Linear assign/mention 触发：白名单默认仅 `onevcat`
 - CI 自愈触发：`workflow_run.completed` 且 `conclusion=failure`，当触发者是 agent（`onevclaw/onevpaw/onevtail`）时自动分配给对应 agent
 - 无权限默认：静默拒绝（仅日志）
-- reaction 默认开启（👀 处理中；🚀 全部完成；😕 失败）
+- reaction 默认开启（GitHub/Linear：👀 处理中；🚀 全部完成；😕 失败）
 - 最终评论由各 agent 自己回写（MeowHook 本身不发业务评论）
 - 可选 mention polling 模式（通过 GitHub notifications 轮询 `reason=mention`）
 - CI 自愈可通过环境变量控制：`CI_AUTOFIX_ENABLED` / `CI_AUTOFIX_REPO_ALLOWLIST` / `CI_AUTOFIX_BRANCH_ALLOW_REGEX` / `CI_AUTOFIX_MAX_ROUNDS`
