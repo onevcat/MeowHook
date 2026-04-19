@@ -48,6 +48,15 @@ type CiAutofixTarget = {
   ciAutofix: true;
 };
 
+type LinearIssueTarget = {
+  platform: "linear";
+  issueId: string;
+  issueIdentifier?: string;
+  issueTitle?: string;
+  issueUrl?: string;
+  commentId?: string;
+};
+
 type DiagnosticFooterContext = {
   executionAgentId: string;
   sessionKey: string;
@@ -62,6 +71,10 @@ export function buildAgentInstruction(
 ): string {
   const parsedTarget = parseTargetRef(event.reply.targetRef);
   const ghLoginForAccess = resolveGithubLoginForAccess(logicalAgentId, event.routing.mentionedAgents);
+
+  if (parsedTarget?.kind === "linear-issue") {
+    return buildLinearIssueInstruction(event, parsedTarget.value, logicalAgentId);
+  }
 
   if (parsedTarget?.kind === "ci-autofix") {
     return buildCiAutofixInstruction(event, parsedTarget.value, ghLoginForAccess, logicalAgentId);
@@ -205,6 +218,55 @@ function buildCiAutofixInstruction(
   ].join("\n");
 }
 
+function buildLinearIssueInstruction(
+  event: CanonicalEvent,
+  target: LinearIssueTarget,
+  agent: string,
+): string {
+  const issueRef = target.issueIdentifier ?? target.issueId;
+
+  return [
+    `You are ${agent}.`,
+    "Task source: Linear webhook",
+    `TraceId: ${event.traceId}`,
+    `User: @${event.actor.login}`,
+    `Prompt: ${event.routing.userPrompt}`,
+    "",
+    "Writeback target (MUST use this):",
+    `reply.targetRef: ${event.reply.targetRef}`,
+    `issue_ref: ${issueRef}`,
+    target.issueTitle ? `issue_title: ${target.issueTitle}` : "",
+    target.issueUrl ? `issue_url: ${target.issueUrl}` : "",
+    "",
+    "Execution contract:",
+    "1) Use Linear CLI for all Linear writeback actions.",
+    "2) Reuse the existing authenticated Linear token in this runtime; do not require new credentials.",
+    "3) BEFORE writing comment, produce final body in /tmp/mh-linear-reply.md (multiline real newlines, no literal \\n).",
+    "4) Append an explicit marker at the end of the comment body:",
+    `   ---`,
+    `   via ${agent} · trace ${event.traceId}`,
+    "5) Post the comment with:",
+    `   linear issue comment add \"${issueRef}\" --body-file /tmp/mh-linear-reply.md`,
+    "6) If comment writeback fails, return a structured error summary with failing command output.",
+    "7) Do not ask MeowHook to post comments on your behalf.",
+    "8) Do not finish the task or produce your final answer until you have reached a terminal state: either writeback completed, or you are genuinely blocked with no safe remediation step.",
+    ...buildTerminalHookResultContract(),
+    "",
+    "Webhook context (JSON):",
+    JSON.stringify(
+      {
+        source: event.source,
+        actor: event.actor,
+        routing: event.routing,
+        reply: event.reply,
+        rawPayload: event.raw.payload,
+      },
+      null,
+      2,
+    ),
+  ].filter(Boolean).join("\n");
+}
+
 function buildTerminalHookResultContract(): string[] {
   return [
     "Terminal hook callback contract:",
@@ -221,12 +283,13 @@ function buildTerminalHookResultContract(): string[] {
 function parseTargetRef(input: string):
   | { kind: "comment"; value: CommentTarget }
   | { kind: "ci-autofix"; value: CiAutofixTarget }
+  | { kind: "linear-issue"; value: LinearIssueTarget }
   | null {
   try {
     const parsed = JSON.parse(input) as {
       owner?: string;
       repo?: string;
-      commentId?: number;
+      commentId?: number | string;
       workflowRunId?: number;
       workflowUrl?: string;
       headBranch?: string;
@@ -234,7 +297,34 @@ function parseTargetRef(input: string):
       pullRequestNumbers?: number[];
       maxRounds?: number;
       ciAutofix?: boolean;
+      platform?: string;
+      issueId?: string;
+      issueIdentifier?: string;
+      issueTitle?: string;
+      issueUrl?: string;
+      linearCommentId?: string;
+      commentIdText?: string;
     };
+
+    if (parsed.platform === "linear") {
+      const issueId = parsed.issueId ?? parsed.issueIdentifier;
+      if (!issueId) return null;
+
+      return {
+        kind: "linear-issue",
+        value: {
+          platform: "linear",
+          issueId,
+          issueIdentifier: parsed.issueIdentifier,
+          issueTitle: parsed.issueTitle,
+          issueUrl: parsed.issueUrl,
+          commentId:
+            parsed.linearCommentId
+            ?? parsed.commentIdText
+            ?? (typeof parsed.commentId === "string" ? parsed.commentId : undefined),
+        },
+      };
+    }
 
     if (!parsed.owner || !parsed.repo) return null;
 

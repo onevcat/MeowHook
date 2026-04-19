@@ -4,7 +4,9 @@ MeowHook 是一个可扩展的事件驱动 Agent 网关：
 
 > 任意事件源（Webhook） → 统一路由/最小解析 → OpenClaw 执行 → 回写到原平台
 
-当前支持两类 GitHub 触发：评论 mention 与 CI 失败自愈触发。
+当前支持 GitHub 与 Linear 触发：
+- GitHub：评论 mention 与 CI 失败自愈触发
+- Linear：issue assign 与 comment mention
 
 ## Dev
 
@@ -17,6 +19,7 @@ npm run dev
 ### Endpoint
 
 - `POST /webhooks/github`
+- `POST /webhooks/linear`
 - `GET /healthz`
 
 ## Quality
@@ -37,6 +40,7 @@ GITHUB_WEBHOOK_SECRET=... npm run smoke:github
 ## Current behavior (MVP)
 
 - 评论 mention 触发：白名单默认仅 `onevcat`
+- Linear assign/mention 触发：白名单默认仅 `onevcat`
 - CI 自愈触发：`workflow_run.completed` 且 `conclusion=failure`，当触发者是 agent（`onevclaw/onevpaw/onevtail`）时自动分配给对应 agent
 - 无权限默认：静默拒绝（仅日志）
 - reaction 默认开启（👀 处理中；🚀 全部完成；😕 失败）
