@@ -67,7 +67,7 @@ describe("buildAgentInstruction", () => {
     expect(instruction).toContain("<openclaw_hook_result>");
   });
 
-  test("builds diagnostic footer contract for comment writebacks", () => {
+  test("builds diagnostic footer contract with public-safe rules for comment writebacks", () => {
     const targetRef = JSON.stringify({
       owner: "onevcat",
       repo: "MeowHook",
@@ -82,10 +82,13 @@ describe("buildAgentInstruction", () => {
     });
 
     expect(instruction).toContain("Append a compact diagnostics footer at the very end of the GitHub comment");
-    expect(instruction).toContain("> 🧵 trace_1");
     expect(instruction).toContain("> 🧵 trace_1 · 🐾 onevtail → claude");
     expect(instruction).toContain("> 🪝 gh:onevcat:meowhook:issue:123:onevtail:m202604");
     expect(instruction).toContain("> 🆔 123e4567-e89b-12d3-a456-426614174000");
+    expect(instruction).toContain("human-facing public conversation");
+    expect(instruction).toContain("Do not paste raw tool/bash output");
+    expect(instruction).toContain("never include local absolute paths");
+    expect(instruction).toContain("Write reply to /tmp/mh-reply.md, append the compact diagnostics footer block");
     expect(instruction).toContain("Do not finish the task or produce your final answer until you have reached a terminal state");
     expect(instruction).toContain("Do not leave background exec/process work unresolved");
     expect(instruction).toContain("<openclaw_hook_result>");

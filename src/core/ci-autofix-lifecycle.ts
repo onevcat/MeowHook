@@ -1,3 +1,5 @@
+import { sanitizePublicInline } from "./public-comment.js";
+
 export interface CiAutofixLifecycleTarget {
   owner: string;
   repo: string;
@@ -34,7 +36,7 @@ export function buildCiAutofixLifecycleComment(input: CiAutofixLifecycleCommentI
   ];
 
   if (input.summary?.trim()) {
-    lines.push(`- Summary: ${sanitizeInline(input.summary.trim())}`);
+    lines.push(`- Summary: ${sanitizePublicInline(input.summary.trim())}`);
   }
 
   lines.push(`- Trace: \`${input.traceId}\``);
@@ -94,6 +96,3 @@ function renderBranch(branch: string, sha: string): string {
   return `${branchPart}${shaPart}`;
 }
 
-function sanitizeInline(input: string): string {
-  return input.replace(/\s+/g, " ");
-}
