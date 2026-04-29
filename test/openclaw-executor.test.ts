@@ -143,6 +143,10 @@ describe("dispatchToOpenClaw", () => {
     expect(body.sessionKey).toContain("hook:meowhook:onevtail-acp:ctx:gh:onevcat:meowhook:issue:9:onevtail:m");
     expect(body.name).toBe("MeowHook-GitHub-onevtail");
     expect(body.message).toContain("You are onevtail.");
+    expect(body.message).toContain("human-facing public conversation");
+    expect(body.message).toContain("Do not paste raw tool/bash output");
+    expect(body.message).toContain("never include local absolute paths");
+    expect(body.message).toContain("Write reply to /tmp/mh-reply.md, append the compact diagnostics footer block");
     expect(body.message).toContain("> 🧵 trace_1 · 🐾 onevtail → claude");
     expect(body.message).toContain("> 🪝 gh:onevcat:meowhook:issue:9:onevtail:m");
     const sessionIdLine = String(body.message)

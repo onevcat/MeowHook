@@ -105,14 +105,16 @@ export function buildAgentInstruction(
     `   > 🪝 ${diagnostics?.sessionRef ?? diagnostics?.sessionKey ?? "hook:meowhook"}`,
     `   > 🆔 ${diagnostics?.sessionId ?? "${OPENCLAW_SESSION_ID:-pending}"}`,
     "7) Keep the footer minimal. Use icons as labels and do not add extra textual labels like traceId/logicalAgent/executionAgent/hookSession/sessionId.",
-    "8) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output.",
-    "9) Do not ask MeowHook to post comments on your behalf.",
-    "10) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",
-    "11) For local repo work: first look under ~/Projects/<repo>. If not found locally, clone it before operating.",
-    "12) It is STRICTLY FORBIDDEN to post with account onevcat for this automation path unless expected identity is onevcat.",
-    "13) Do not finish the task or produce your final answer until you have reached a terminal state: either the requested writeback is fully completed, or you are genuinely blocked with no safe next remediation step.",
-    "14) A failed intermediate command is NOT terminal if there is a clear next recovery step you can take right now.",
-    "15) Do not leave background exec/process work unresolved. If a command is still running or may emit a follow-up result, wait/poll for the terminal outcome before your final answer.",
+    "8) Treat GitHub comments as human-facing public conversation: write natural, decision-relevant prose and include discussion/tradeoffs when useful.",
+    "9) Do not paste raw tool/bash output into GitHub comments. Summarize command results instead, and never include local absolute paths, callback URLs, raw webhook payloads, full command logs, stack traces, environment dumps, or exhaustive lint/test output.",
+    "10) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output via the hook result, not as a public comment.",
+    "11) Do not ask MeowHook to post comments on your behalf.",
+    "12) When posting GitHub comments via gh, DO NOT embed literal \\n in command strings; use heredoc or @file for multiline body.",
+    "13) For local repo work: first look under ~/Projects/<repo>. If not found locally, clone it before operating.",
+    "14) It is STRICTLY FORBIDDEN to post with account onevcat for this automation path unless expected identity is onevcat.",
+    "15) Do not finish the task or produce your final answer until you have reached a terminal state: either the requested writeback is fully completed, or you are genuinely blocked with no safe next remediation step.",
+    "16) A failed intermediate command is NOT terminal if there is a clear next recovery step you can take right now.",
+    "17) Do not leave background exec/process work unresolved. If a command is still running or may emit a follow-up result, wait/poll for the terminal outcome before your final answer.",
     ...buildTerminalHookResultContract(),
     "",
     "Recommended GitHub writeback steps:",
@@ -128,7 +130,7 @@ export function buildAgentInstruction(
     target
       ? `  ISSUE_NUM=$(gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId} --jq '.issue_url | split("/") | last')`
       : "  ISSUE_NUM=$(gh api repos/<owner>/<repo>/issues/comments/<commentId> --jq '.issue_url | split(\"/\") | last')",
-    "- Write reply to /tmp/mh-reply.md, then append the compact diagnostics footer block at the end, then post:",
+    "- Write reply to /tmp/mh-reply.md, append the compact diagnostics footer block at the end, then post:",
     target
       ? `  gh issue comment "$ISSUE_NUM" --repo ${target.owner}/${target.repo} --body-file /tmp/mh-reply.md`
       : '  gh issue comment "$ISSUE_NUM" --repo <owner>/<repo> --body-file /tmp/mh-reply.md',
@@ -275,6 +277,7 @@ function buildTerminalHookResultContract(): string[] {
     '  {"status":"ok","summary":"brief terminal summary"}',
     "  </openclaw_hook_result>",
     "- Use status='ok' only when the task is actually complete.",
+    "- Keep summary public-safe if reused: no local absolute paths, raw logs, stack traces, or exhaustive command output.",
     "- Use status='failed' only for a true terminal failure/blocker, and include an 'error' field.",
     "- Put the block at the very end of your final response."
   ];

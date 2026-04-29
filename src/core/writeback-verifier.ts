@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 import type { GitHubActionAdapter } from "../adapters/github-action.js";
 import type { CanonicalEvent } from "../types.js";
+import { sanitizePublicInline } from "./public-comment.js";
 
 export const WRITEBACK_CHECK_DELAY_MS = 15_000;
 
@@ -81,7 +82,7 @@ function buildFallbackComment(
   ];
 
   if (summary) {
-    lines.push("", "**Summary from agent:**", "", summary);
+    lines.push("", "**Summary from agent:**", "", sanitizePublicInline(summary));
   } else {
     lines.push(
       "",

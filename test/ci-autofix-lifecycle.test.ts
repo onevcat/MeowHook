@@ -35,17 +35,20 @@ describe("ci autofix lifecycle comment", () => {
     expect(body).toContain("trace_1");
   });
 
-  test("builds final lifecycle comment with summary", () => {
+  test("builds final lifecycle comment with local path redaction", () => {
     const body = buildCiAutofixLifecycleComment({
       traceId: "trace_2",
       agent: "onevpaw",
       target,
       status: "succeeded",
-      summary: "Fixed swiftlint line-length issue and pushed follow-up commit."
+      summary: "Fixed swiftlint issue at /path/to/project/File.swift\nKept multiline discussion."
     });
 
     expect(body).toContain("✅ **onevpaw** completed this CI auto-fix task.");
     expect(body).toContain("- Status: completed");
-    expect(body).toContain("- Summary: Fixed swiftlint line-length issue and pushed follow-up commit.");
+    expect(body).toContain("- Summary: Fixed swiftlint issue at [local path]");
+    expect(body).toContain("Kept multiline discussion.");
+    expect(body).not.toContain("/path/to/user");
+    expect(body).toContain("trace_2");
   });
 });
