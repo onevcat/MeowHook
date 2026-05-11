@@ -23,6 +23,7 @@ import { getPollingStatus } from "./core/polling-status.js";
 import { resolveLogicalAgentIdFromCallback } from "./core/callback-identity.js";
 import { runArgueWorkflow } from "./core/argue/workflow.js";
 import { settleArgueTaskFromCallback } from "./core/argue/delegate.js";
+import { formatLogError } from "./core/error-format.js";
 import type { CanonicalEvent } from "./types.js";
 
 const config = loadConfig();
@@ -218,7 +219,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
           JSON.stringify({ traceId: event.traceId, error: String(error) }, null, 2),
         );
 
-        logger.error({ traceId: event.traceId, error }, "argue workflow failed");
+        logger.error({ traceId: event.traceId, ...formatLogError(error) }, "argue workflow failed");
       });
 
     logger.info(
