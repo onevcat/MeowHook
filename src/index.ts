@@ -24,6 +24,7 @@ import { resolveLogicalAgentIdFromCallback } from "./core/callback-identity.js";
 import { runArgueWorkflow } from "./core/argue/workflow.js";
 import { settleArgueTaskFromCallback } from "./core/argue/delegate.js";
 import { formatLogError } from "./core/error-format.js";
+import { applyTerminalHookVerdict } from "./core/terminal-hook-result.js";
 import type { CanonicalEvent } from "./types.js";
 
 const config = loadConfig();
@@ -431,7 +432,7 @@ app.post("/callbacks/agent-status", async (request, reply) => {
     return reply.code(400).send({ ok: false, reason: "invalid_body" });
   }
 
-  const payload = parsed.data;
+  const payload = applyTerminalHookVerdict(parsed.data);
 
   if (settleArgueTaskFromCallback(payload)) {
     return reply.code(200).send({ ok: true, argue: true });
