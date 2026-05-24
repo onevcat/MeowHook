@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-LABEL="${MEOWHOOK_LAUNCHD_LABEL:-dev.meowhook}"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/launchd-env.sh"
+
+LABEL="$MEOWHOOK_LAUNCHD_LABEL"
 PLIST="$HOME/Library/LaunchAgents/${LABEL}.plist"
-LOG_OUT="$HOME/Library/Logs/meowhook.out.log"
-LOG_ERR="$HOME/Library/Logs/meowhook.err.log"
-PROJECT_DIR="${MEOWHOOK_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+LOG_OUT="$MEOWHOOK_LOG_OUT"
+LOG_ERR="$MEOWHOOK_LOG_ERR"
+PROJECT_DIR="$MEOWHOOK_PROJECT_DIR"
 
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 

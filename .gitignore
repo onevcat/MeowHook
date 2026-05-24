@@ -1,5 +1,6 @@
 node_modules/
 .env
+.meowhook-launchd.env
 .DS_Store
 coverage/
 dist/

@@ -16,7 +16,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke:github": "tsx scripts/smoke-github.ts",
-    "smoke:local": "SMOKE_ENDPOINT=http://127.0.0.1:4311/webhooks/github tsx scripts/smoke-github.ts"
+    "smoke:local": "SMOKE_ENDPOINT=http://127.0.0.1:4311/webhooks/github tsx scripts/smoke-github.ts",
+    "service:install": "npm run build && ./scripts/install-launchd.sh",
+    "service:restart": "./scripts/launchd-control.sh restart",
+    "service:status": "./scripts/launchd-control.sh status",
+    "service:health": "./scripts/launchd-control.sh health",
+    "service:logs": "./scripts/launchd-control.sh logs"
   },
   "dependencies": {
     "@fastify/sensible": "^6.0.3",
