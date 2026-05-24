@@ -1,11 +1,10 @@
 # Launchd Operation (macOS)
 
-Service label: `dev.meowhook`
+Service label: `dev.meowhook` by default. Override with `MEOWHOOK_LAUNCHD_LABEL`.
 
 ## Install / update
 
 ```bash
-cd /path/to/MeowHook
 npm run build
 ./scripts/install-launchd.sh
 ```

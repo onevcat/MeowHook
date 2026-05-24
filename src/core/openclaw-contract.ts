@@ -62,6 +62,7 @@ type DiagnosticFooterContext = {
   sessionKey: string;
   sessionRef?: string;
   sessionId?: string;
+  repoAccessScript?: string;
 };
 
 export function buildAgentInstruction(
@@ -81,6 +82,10 @@ export function buildAgentInstruction(
   }
 
   const target = parsedTarget?.kind === "comment" ? parsedTarget.value : null;
+  const repoAccessScript = diagnostics?.repoAccessScript?.trim();
+  const repoAccessCommand = repoAccessScript
+    ? formatRepoAccessCommand(repoAccessScript, target, ghLoginForAccess)
+    : null;
 
   return [
     `You are ${logicalAgentId}.`,
@@ -121,10 +126,8 @@ export function buildAgentInstruction(
     target
       ? `- Preflight access: gh repo view ${target.owner}/${target.repo} --json viewerPermission --jq .viewerPermission`
       : "- Parse owner/repo/commentId from reply.targetRef first, then run preflight gh repo view owner/repo.",
-    "- If preflight fails and repo owner is onevcat, run auto-access script:",
-    target
-      ? `  ${REPO_ACCESS_SCRIPT} ${target.owner}/${target.repo} ${ghLoginForAccess} push`
-      : "  ${REPO_ACCESS_SCRIPT} <owner/repo> <agent-login> push",
+    "- If preflight fails and REPO_ACCESS_SCRIPT is configured, run auto-access script:",
+    repoAccessCommand ? `  ${repoAccessCommand}` : "  ${REPO_ACCESS_SCRIPT} <owner/repo> <agent-login> push",
     "- Re-run preflight to ensure permission is ready.",
     "- Extract issue/PR number from source comment (works for both issues and PRs):",
     target
@@ -152,6 +155,20 @@ export function buildAgentInstruction(
       2
     )
   ].join("\n");
+}
+
+function formatRepoAccessCommand(
+  scriptPath: string,
+  target: CommentTarget | null,
+  ghLoginForAccess: string
+): string {
+  const repo = target ? `${target.owner}/${target.repo}` : "<owner/repo>";
+  return `${shellQuote(scriptPath)} ${repo} ${ghLoginForAccess} push`;
+}
+
+function shellQuote(value: string): string {
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function buildCiAutofixInstruction(

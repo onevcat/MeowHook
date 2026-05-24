@@ -44,6 +44,7 @@ const EnvSchema = z.object({
   CI_AUTOFIX_REPO_ALLOWLIST: z.string().default(""),
   CI_AUTOFIX_BRANCH_ALLOW_REGEX: z.string().optional(),
   CI_AUTOFIX_MAX_ROUNDS: z.coerce.number().int().positive().max(5).default(3),
+  REPO_ACCESS_SCRIPT: z.string().optional(),
 
   OPENCLAW_HOOK_URL: z.string().url(),
   OPENCLAW_HOOK_TOKEN: z.string().min(1),
@@ -108,6 +109,7 @@ export function loadConfig() {
     ciAutofixRepoAllowlist: splitCsv(env.CI_AUTOFIX_REPO_ALLOWLIST),
     ciAutofixBranchAllowRegex: parseRegex(env.CI_AUTOFIX_BRANCH_ALLOW_REGEX),
     ciAutofixMaxRounds: env.CI_AUTOFIX_MAX_ROUNDS,
+    repoAccessScript: env.REPO_ACCESS_SCRIPT,
 
     openclawHookUrl: env.OPENCLAW_HOOK_URL,
     openclawHookToken: env.OPENCLAW_HOOK_TOKEN,

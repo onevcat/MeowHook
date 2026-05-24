@@ -41,14 +41,14 @@ describe("ci autofix lifecycle comment", () => {
       agent: "onevpaw",
       target,
       status: "succeeded",
-      summary: "Fixed swiftlint issue at /path/to/project/File.swift\nKept multiline discussion."
+      summary: "Fixed swiftlint issue at /workspace/project/File.swift\nKept multiline discussion."
     });
 
     expect(body).toContain("✅ **onevpaw** completed this CI auto-fix task.");
     expect(body).toContain("- Status: completed");
     expect(body).toContain("- Summary: Fixed swiftlint issue at [local path]");
     expect(body).toContain("Kept multiline discussion.");
-    expect(body).not.toContain("/path/to/user");
+    expect(body).not.toContain("/workspace/project");
     expect(body).toContain("trace_2");
   });
 });

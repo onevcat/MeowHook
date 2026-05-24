@@ -1,15 +1,14 @@
 # AGENTS.md
 
-MeowHook 开发与运行约定（固定流程）。
+MeowHook 开发与运行约定（示例流程）。
 
-## 1) 生产服务（稳定）
+## 1) 本地服务
 
-- 使用 **launchd** 常驻服务：`dev.meowhook`
-- 生产端口：`4310`
-- 生产入口：`https://meow-hook.example.com`
+- 可使用 **launchd** 常驻服务：`dev.meowhook`
+- 本地端口：`4310`
+- 公网入口：按自己的反向代理或 webhook 域名配置，不在仓库中记录真实地址
 - 健康检查：
   - `http://127.0.0.1:4310/healthz`
-  - `https://meow-hook.example.com/healthz`
 
 ### 常用命令
 
@@ -66,20 +65,20 @@ GITHUB_WEBHOOK_SECRET="$(cat ~/.openclaw/secrets/meowhook.key)" npm run smoke:lo
 
 ## 5) 权限与触发约束
 
-- 仅白名单用户可触发（当前 `onevcat`）。
+- 仅白名单用户可触发（通过 `ALLOWED_GITHUB_USERS` / `ALLOWED_LINEAR_USERS` 配置）。
 - 多 agent 提及时并行执行。
 - `@onevclaw` 固定映射到 `agentId=main`。
 
 ## 6) 私有仓权限自动补齐
 
-当 agent 无私有仓权限且 owner 为 `onevcat` 时，使用：
+当 agent 无私有仓权限且配置了 `REPO_ACCESS_SCRIPT` 时，可使用：
 
 ```bash
 ${REPO_ACCESS_SCRIPT} <owner/repo> <agent-login> push
 ```
 
 脚本会自动：
-1. 切到 `onevcat` 发邀请
+1. 切到仓库 owner 发邀请
 2. 切到目标 agent 接受邀请
 3. 验证权限
 4. 切回原账号

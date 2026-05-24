@@ -203,7 +203,7 @@ Webhook 层在调用 agent 时必须包含如下约束：
 3. 你必须使用你自己的 GitHub 身份（已有 `gh auth`）回写评论。
 4. 评论目标来自 `reply.targetRef`，不可随意改目标。
 5. 先做仓库权限预检查（`gh repo view owner/repo`）。
-6. 若无权限且仓库 owner 是 `onevcat`，自动执行脚本：
+6. 若无权限且配置了 `REPO_ACCESS_SCRIPT`，自动执行脚本：
    - `${REPO_ACCESS_SCRIPT} <owner/repo> <agent-login> push`
    然后重试权限检查与评论流程。
 7. 使用 `gh` 评论多行文本时，不要在命令里直接写 `\n`，改用 **heredoc** 或 **@file**。

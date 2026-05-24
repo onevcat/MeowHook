@@ -16,7 +16,7 @@ describe("LinearSourceAdapter", () => {
       action: "create",
       type: "Comment",
       actor: { id: "u1", email: "user@example.com", type: "user" },
-      url: "https://linear.app/onevcat/issue/CLAW-22/example#comment-cmt-1",
+      url: "https://linear.app/example/issue/CLAW-22/example#comment-cmt-1",
       data: {
         id: "cmt-1",
         body: "@onevpaw 帮我看下这个问题并给出修复方案",
@@ -38,7 +38,7 @@ describe("LinearSourceAdapter", () => {
 
     expect(event.source.platform).toBe("linear");
     expect(event.source.eventType).toBe("comment.create");
-    expect(event.actor.login).toBe("onevcat");
+    expect(event.actor.login).toBe("user");
     expect(event.routing.targetAgents).toEqual(["onevpaw"]);
     expect(event.routing.userPrompt).toContain("帮我看下这个问题并给出修复方案");
 
@@ -54,7 +54,7 @@ describe("LinearSourceAdapter", () => {
       action: "update",
       type: "Issue",
       actor: { id: "u1", email: "user@example.com", type: "user" },
-      url: "https://linear.app/onevcat/issue/CLAW-23/example",
+      url: "https://linear.app/example/issue/CLAW-23/example",
       updatedFrom: {
         assigneeId: "prev-user",
       },

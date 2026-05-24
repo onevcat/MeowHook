@@ -1,5 +1,7 @@
 # MeowHook
 
+> 这是一个个人自用的实验/参考项目，不是通用产品，也不是 production-ready 的服务模板。公开代码主要用于展示事件路由、agent 调度和回写流程；真实部署前需要自行完成安全审计、权限模型、运维隔离、监控告警和密钥管理。
+
 MeowHook 是一个可扩展的事件驱动 Agent 网关：
 
 > 任意事件源（Webhook） → 统一路由/最小解析 → OpenClaw 执行 → 回写到原平台
@@ -13,7 +15,7 @@ MeowHook 是一个可扩展的事件驱动 Agent 网关：
 ```bash
 cp .env.example .env
 npm install
-npm run dev
+npm run dev:local
 ```
 
 ### Endpoint
@@ -34,13 +36,23 @@ npm test
 Start service first, then:
 
 ```bash
-GITHUB_WEBHOOK_SECRET=... npm run smoke:github
+GITHUB_WEBHOOK_SECRET=replace-with-secret npm run smoke:local
 ```
+
+## Production Status
+
+这个仓库不承诺生产环境可用性。当前实现假设运行者完全理解自己的 GitHub App、Linear、OpenClaw、agent 账号和回写权限配置；默认配置仅作为示例。若要部署到公网，请至少自行处理：
+
+- 使用独立的 GitHub App / token / webhook secret，并放在环境变量或本机 secret 文件中。
+- 将公网 webhook 入口、反向代理、TLS、访问控制和 rate limit 放到仓库外配置。
+- 为 agent 账号设置最小权限，并审计所有自动回写路径。
+- 配置 `ALLOWED_GITHUB_USERS` / `ALLOWED_LINEAR_USERS` / `TARGET_AGENT_LOGINS` / `REPO_ACCESS_SCRIPT` 等本地环境变量。
+- 建立日志脱敏、告警、备份、升级和 incident response 流程。
 
 ## Current behavior (MVP)
 
-- 评论 mention 触发：白名单默认仅 `onevcat`
-- Linear assign/mention 触发：白名单默认仅 `onevcat`
+- 评论 mention 触发：通过 `ALLOWED_GITHUB_USERS` 控制白名单
+- Linear assign/mention 触发：通过 `ALLOWED_LINEAR_USERS` 控制白名单
 - CI 自愈触发：`workflow_run.completed` 且 `conclusion=failure`，当触发者是 agent（`onevclaw/onevpaw/onevtail`）时自动分配给对应 agent
 - 无权限默认：静默拒绝（仅日志）
 - reaction 默认开启（GitHub/Linear：👀 处理中；🚀 全部完成；😕 失败）

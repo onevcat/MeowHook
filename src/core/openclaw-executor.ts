@@ -101,7 +101,8 @@ async function invokeAgent(
         executionAgentId: target.executionAgentId,
         sessionKey: target.sessionKey ?? "hook:meowhook",
         sessionRef: toFooterSessionRef(target.sessionKey),
-        sessionId: resolveKnownOpenClawSessionId(target.executionAgentId, target.sessionKey)
+        sessionId: resolveKnownOpenClawSessionId(target.executionAgentId, target.sessionKey),
+        repoAccessScript: config.repoAccessScript
       }
     ),
     name: `MeowHook-GitHub-${target.logicalAgentId}`,
