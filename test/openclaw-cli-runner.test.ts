@@ -22,6 +22,22 @@ describe("interpretOpenClawCliResult", () => {
     expect(outcome).not.toHaveProperty("error");
   });
 
+  test("reads the Gateway-backed nested result envelope", () => {
+    expect(result({
+      stdout: JSON.stringify({
+        runId: "run-1",
+        status: "ok",
+        result: {
+          payloads: [
+            {
+              text: '<openclaw_hook_result>{"status":"ok","summary":"gateway done"}</openclaw_hook_result>',
+            },
+          ],
+        },
+      }),
+    })).toMatchObject({ ok: true, summary: "gateway done" });
+  });
+
   test("keeps hard timeout precedence over a terminal marker", () => {
     expect(result({
       exitCode: 2,

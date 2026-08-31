@@ -11,6 +11,10 @@ type OpenClawCliEnvelope = {
   status?: string;
   final?: string;
   payloads?: Array<{ text?: string }>;
+  result?: {
+    payloads?: Array<{ text?: string }>;
+    meta?: { finalAssistantVisibleText?: string };
+  };
   error?: string | { message?: string; type?: string; kind?: string };
 };
 
@@ -48,10 +52,11 @@ export type OpenClawCliRunHandle = {
 
 function finalText(envelope: OpenClawCliEnvelope): string {
   if (typeof envelope.final === "string") return envelope.final;
-  return (envelope.payloads ?? [])
+  const payloadText = (envelope.payloads ?? envelope.result?.payloads ?? [])
     .map((payload) => payload.text)
     .filter((text): text is string => typeof text === "string")
     .join("\n");
+  return payloadText || envelope.result?.meta?.finalAssistantVisibleText || "";
 }
 
 function hardFailure(input: OpenClawCliProcessResult, envelope: OpenClawCliEnvelope): string | null {
