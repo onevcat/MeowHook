@@ -3,11 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AppConfig } from "../config.js";
 import type { CanonicalEvent, ExecutionResult } from "../types.js";
-import {
-  OpenClawHookAcceptedSchema,
-  OpenClawHookRequestSchema,
-  buildAgentInstruction
-} from "./openclaw-contract.js";
+import { buildAgentInstruction } from "./openclaw-contract.js";
+import { launchOpenClawAgentRun } from "./openclaw-cli-runner.js";
 import { resolveConversationSessionKey } from "./conversation-session-store.js";
 
 export interface OpenClawDispatchTarget {
@@ -90,78 +87,48 @@ async function invokeAgent(
   target: OpenClawDispatchTarget,
   userPrompt: string
 ): Promise<{ ok: boolean; agent: string; error?: string }> {
-  const requestPayload = OpenClawHookRequestSchema.parse({
-    message: buildAgentInstruction(
-      {
-        ...event,
-        routing: { ...event.routing, userPrompt }
-      },
-      target.logicalAgentId,
-      {
-        executionAgentId: target.executionAgentId,
-        sessionKey: target.sessionKey ?? "hook:meowhook",
-        sessionRef: toFooterSessionRef(target.sessionKey),
-        sessionId: resolveKnownOpenClawSessionId(target.executionAgentId, target.sessionKey),
-        repoAccessScript: config.repoAccessScript
-      }
-    ),
-    name: `MeowHook-GitHub-${target.logicalAgentId}`,
+  const baseSessionKey = target.sessionKey ?? `hook:meowhook:${target.logicalAgentId}`;
+  const sessionKey = target.sessionMode === "isolated"
+    ? `${baseSessionKey}:isolated:${event.traceId}`
+    : baseSessionKey;
+  const message = buildAgentInstruction(
+    {
+      ...event,
+      routing: { ...event.routing, userPrompt }
+    },
+    target.logicalAgentId,
+    {
+      executionAgentId: target.executionAgentId,
+      sessionKey,
+      sessionRef: toFooterSessionRef(sessionKey),
+      sessionId: resolveKnownOpenClawSessionId(target.executionAgentId, sessionKey),
+      repoAccessScript: config.repoAccessScript
+    }
+  );
+  const run = launchOpenClawAgentRun({
+    cliPath: config.openclawCliPath,
     agentId: target.executionAgentId,
-    sessionKey: target.sessionKey,
-    wakeMode: "now",
-    sessionMode: target.sessionMode,
-    deliver: false,
+    sessionKey,
+    message,
     timeoutSeconds: config.openclawHookTimeoutSeconds,
-    callback: {
-      url: config.agentCallbackUrl,
-      token: config.agentCallbackToken,
-      body: {
-        traceId: event.traceId,
-        logicalAgentId: target.logicalAgentId,
-        executionAgentId: target.executionAgentId,
-        requireTerminalHookResult: true
-      }
-    },
-    context: {
+    callbackUrl: config.agentCallbackUrl,
+    callbackToken: config.agentCallbackToken,
+    callbackBody: {
       traceId: event.traceId,
-      reply: event.reply,
-      raw: event.raw
+      agent: target.logicalAgentId,
+      logicalAgentId: target.logicalAgentId,
+      executionAgentId: target.executionAgentId
     }
   });
 
-  const response = await fetch(config.openclawHookUrl, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${config.openclawHookToken}`
-    },
-    body: JSON.stringify(requestPayload)
-  });
-
-  if (!response.ok) {
-    return { ok: false, agent: target.logicalAgentId, error: `openclaw_hook_http_${response.status}` };
+  try {
+    await run.started;
+    void run.completion;
+    return { ok: true, agent: target.logicalAgentId };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, agent: target.logicalAgentId, error: `openclaw_cli_spawn_failed: ${detail}` };
   }
-
-  const rawText = await response.text();
-  let parsed: unknown = {};
-  if (rawText.trim().length > 0) {
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      return { ok: false, agent: target.logicalAgentId, error: "openclaw_hook_invalid_json" };
-    }
-  }
-
-  const accepted = OpenClawHookAcceptedSchema.safeParse(parsed);
-  if (!accepted.success) {
-    return { ok: false, agent: target.logicalAgentId, error: "openclaw_hook_unexpected_response" };
-  }
-
-  if (accepted.data.error) {
-    return { ok: false, agent: target.logicalAgentId, error: `openclaw_hook_error_${accepted.data.error}` };
-  }
-
-  return { ok: true, agent: target.logicalAgentId };
 }
 
 async function runParallel<T>(items: OpenClawDispatchTarget[], fn: (item: OpenClawDispatchTarget) => Promise<T>): Promise<T[]> {

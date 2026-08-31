@@ -59,5 +59,6 @@ GITHUB_WEBHOOK_SECRET=replace-with-secret npm run smoke:local
 - 最终评论由各 agent 自己回写（MeowHook 本身不发业务评论）
 - 可选 mention polling 模式（通过 GitHub notifications 轮询 `reason=mention`）
 - CI 自愈可通过环境变量控制：`CI_AUTOFIX_ENABLED` / `CI_AUTOFIX_REPO_ALLOWLIST` / `CI_AUTOFIX_BRANCH_ALLOW_REGEX` / `CI_AUTOFIX_MAX_ROUNDS`
-- 可选逻辑身份/执行后端拆分：通过 `OPENCLAW_AGENT_EXECUTION_TARGETS` 把某个 GitHub mention 逻辑身份映射到另一条 OpenClaw 执行路径（例如 `onevtail=claude`），并可用 `OPENCLAW_AGENT_SESSION_KEYS` 指定专用 hook session 基准前缀
+- OpenClaw transport 使用 Gateway-backed `openclaw agent --json`，等待权威 final 后由 MeowHook 本地完成状态回调；不依赖 OpenClaw core callback patch
+- 可选逻辑身份/执行后端拆分：通过 `OPENCLAW_AGENT_EXECUTION_TARGETS` 把某个 GitHub mention 逻辑身份映射到另一条 OpenClaw 执行路径（例如 `onevtail=claude`），并可用 `OPENCLAW_AGENT_SESSION_KEYS` 指定专用 session 基准前缀
 - 评论 mention 默认按「同 repo + 同 PR/Issue + 同 logical agent」复用会话 key；不同 PR/Issue 隔离。会话映射保存在进程内内存，每月 1 日 03:00（本地时区）自动清空一轮

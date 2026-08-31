@@ -1,39 +1,4 @@
-import { z } from "zod";
 import type { CanonicalEvent } from "../types.js";
-
-export const OpenClawHookRequestSchema = z.object({
-  message: z.string().min(1),
-  name: z.string().min(1),
-  agentId: z.string().min(1),
-  sessionKey: z.string().min(1).optional(),
-  wakeMode: z.enum(["now", "next-heartbeat"]).default("now"),
-  sessionMode: z.enum(["isolated", "sticky"]).optional(),
-  deliver: z.boolean().default(false),
-  timeoutSeconds: z.number().int().positive().max(3600),
-  callback: z.object({
-    url: z.string().url(),
-    token: z.string().min(1),
-    body: z.record(z.unknown()).optional()
-  }).optional(),
-  context: z.object({
-    traceId: z.string().min(1),
-    reply: z.object({
-      platform: z.string().min(1),
-      targetRef: z.string().min(1)
-    }),
-    raw: z.object({
-      headers: z.record(z.string()),
-      payload: z.unknown()
-    })
-  })
-});
-
-export const OpenClawHookAcceptedSchema = z.object({
-  ok: z.boolean().optional(),
-  accepted: z.boolean().optional(),
-  status: z.string().optional(),
-  error: z.string().optional()
-});
 
 type CommentTarget = { owner: string; repo: string; commentId: number };
 type CiAutofixTarget = {
@@ -140,7 +105,7 @@ export function buildAgentInstruction(
     "  Note: gh issue comment works for both issues and PRs — no need to distinguish.",
 
     "",
-    "MeowHook callback is handled by platform-level hook callback (no manual curl callback required).",
+    "MeowHook awaits this run through the Gateway-backed OpenClaw CLI; do not send a manual callback.",
     "",
     "Webhook context (JSON):",
     JSON.stringify(
@@ -220,7 +185,7 @@ function buildCiAutofixInstruction(
     `- Ensure local branch matches target branch '${target.headBranch}', make fix, commit, push.`,
     `- Observe next run status with gh run list/view and continue until success or max_rounds reached.`,
     "",
-    "MeowHook callback is handled by platform-level hook callback (no manual curl callback required).",
+    "MeowHook awaits this run through the Gateway-backed OpenClaw CLI; do not send a manual callback.",
     "",
     "Webhook context (JSON):",
     JSON.stringify(

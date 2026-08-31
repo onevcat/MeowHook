@@ -46,11 +46,10 @@ const EnvSchema = z.object({
   CI_AUTOFIX_MAX_ROUNDS: z.coerce.number().int().positive().max(5).default(3),
   REPO_ACCESS_SCRIPT: z.string().optional(),
 
-  OPENCLAW_HOOK_URL: z.string().url(),
-  OPENCLAW_HOOK_TOKEN: z.string().min(1),
   OPENCLAW_HOOK_TIMEOUT_SECONDS: z.coerce.number().int().positive().max(3600).default(3600),
   OPENCLAW_AGENT_EXECUTION_TARGETS: z.string().default(""),
   OPENCLAW_AGENT_SESSION_KEYS: z.string().default(""),
+  OPENCLAW_CLI_PATH: z.string().default("openclaw"),
 
   AGENT_CALLBACK_URL: z.string().url().default("http://127.0.0.1:4310/callbacks/agent-status"),
   AGENT_CALLBACK_TOKEN: z.string().min(1),
@@ -111,11 +110,10 @@ export function loadConfig() {
     ciAutofixMaxRounds: env.CI_AUTOFIX_MAX_ROUNDS,
     repoAccessScript: env.REPO_ACCESS_SCRIPT,
 
-    openclawHookUrl: env.OPENCLAW_HOOK_URL,
-    openclawHookToken: env.OPENCLAW_HOOK_TOKEN,
     openclawHookTimeoutSeconds: env.OPENCLAW_HOOK_TIMEOUT_SECONDS,
     openclawAgentExecutionTargets: parseKeyValueCsv(env.OPENCLAW_AGENT_EXECUTION_TARGETS),
     openclawAgentSessionKeys: parseKeyValueCsv(env.OPENCLAW_AGENT_SESSION_KEYS),
+    openclawCliPath: env.OPENCLAW_CLI_PATH,
 
     agentCallbackUrl: env.AGENT_CALLBACK_URL,
     agentCallbackToken: env.AGENT_CALLBACK_TOKEN,

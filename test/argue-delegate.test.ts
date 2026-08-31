@@ -4,6 +4,9 @@ import type { AppConfig } from "../src/config.js";
 import type { CanonicalEvent } from "../src/types.js";
 import { OpenClawArgueDelegate, settleArgueTaskFromCallback } from "../src/core/argue/delegate.js";
 
+const launchOpenClawAgentRun = vi.hoisted(() => vi.fn());
+vi.mock("../src/core/openclaw-cli-runner.js", () => ({ launchOpenClawAgentRun }));
+
 function makeConfig(overrides?: Partial<AppConfig>): AppConfig {
   return {
     port: 4310,
@@ -29,11 +32,10 @@ function makeConfig(overrides?: Partial<AppConfig>): AppConfig {
     ciAutofixRepoAllowlist: [],
     ciAutofixBranchAllowRegex: undefined,
     ciAutofixMaxRounds: 3,
-    openclawHookUrl: "http://127.0.0.1:18789/hooks/agent",
-    openclawHookToken: "hook-token",
     openclawHookTimeoutSeconds: 3600,
     openclawAgentExecutionTargets: {},
     openclawAgentSessionKeys: {},
+    openclawCliPath: "/Users/onevcat/Projects/openclaw/openclaw.mjs",
     agentCallbackUrl: "http://127.0.0.1:4310/callbacks/agent-status",
     agentCallbackToken: "callback-token",
     barkUrl: undefined,
@@ -91,17 +93,17 @@ function makeRoundTask(): AgentTaskInput {
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  launchOpenClawAgentRun.mockReset();
 });
 
 describe("OpenClawArgueDelegate", () => {
-  test("dispatches to /hooks/agent and resolves callback outputText into round result", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      text: async () => JSON.stringify({ accepted: true }),
+  test("dispatches through the Gateway-backed CLI and resolves callback outputText", async () => {
+    launchOpenClawAgentRun.mockReturnValue({
+      started: Promise.resolve(),
+      completion: Promise.resolve(),
+      cancel: vi.fn(),
     });
-    vi.stubGlobal("fetch", fetchMock);
 
     const delegate = new OpenClawArgueDelegate(makeConfig(), makeEvent());
     const task = makeRoundTask();
@@ -110,11 +112,12 @@ describe("OpenClawArgueDelegate", () => {
     expect(dispatchResult.kind).toBe("round");
     expect(dispatchResult.participantId).toBe("onevtail");
 
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    const body = JSON.parse(String(init.body));
-    expect(body.name).toBe("MeowHook-Argue-onevtail");
-    expect(body.callback.body.argueTaskId).toBe(dispatchResult.taskId);
-    expect(body.callback.body.taskKind).toBe("round");
+    const request = launchOpenClawAgentRun.mock.calls[0][0];
+    expect(request.agentId).toBe("onevtail");
+    expect(request.sessionKey).toBe("hook:meowhook:argue:trace-argue-1:onevtail");
+    expect(request.requireTerminalResult).toBe(false);
+    expect(request.callbackBody.argueTaskId).toBe(dispatchResult.taskId);
+    expect(request.callbackBody.taskKind).toBe("round");
 
     const settled = settleArgueTaskFromCallback({
       ok: true,
@@ -153,11 +156,11 @@ describe("OpenClawArgueDelegate", () => {
   });
 
   test("returns callback parse errors for invalid JSON", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      text: async () => JSON.stringify({ accepted: true }),
+    launchOpenClawAgentRun.mockReturnValue({
+      started: Promise.resolve(),
+      completion: Promise.resolve(),
+      cancel: vi.fn(),
     });
-    vi.stubGlobal("fetch", fetchMock);
 
     const delegate = new OpenClawArgueDelegate(makeConfig(), makeEvent());
     const dispatchResult = await delegate.dispatch(makeRoundTask());

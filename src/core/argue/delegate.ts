@@ -10,7 +10,7 @@ import {
 } from "@onevcat/argue";
 import type { AppConfig } from "../../config.js";
 import type { CanonicalEvent } from "../../types.js";
-import { OpenClawHookAcceptedSchema } from "../openclaw-contract.js";
+import { launchOpenClawAgentRun } from "../openclaw-cli-runner.js";
 import { resolveOpenClawDispatchTarget } from "../openclaw-executor.js";
 
 type DeferredTaskResult = {
@@ -18,6 +18,7 @@ type DeferredTaskResult = {
   done: boolean;
   resolve: (value: { ok: boolean; output?: AgentTaskResult; error?: string }) => void;
   promise: Promise<{ ok: boolean; output?: AgentTaskResult; error?: string }>;
+  cancel?: () => void;
 };
 
 const pendingArgueTasks = new Map<string, DeferredTaskResult>();
@@ -47,66 +48,32 @@ export class OpenClawArgueDelegate implements AgentTaskDelegate {
     const target = resolveOpenClawDispatchTarget(this.config, task.participantId, this.event);
     const sessionKey = `hook:meowhook:argue:${this.event.traceId}:${task.participantId}`;
 
-    const response = await fetch(this.config.openclawHookUrl, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${this.config.openclawHookToken}`,
+    const run = launchOpenClawAgentRun({
+      cliPath: this.config.openclawCliPath,
+      agentId: target.executionAgentId,
+      sessionKey,
+      message: buildArgueTaskMessage(task),
+      timeoutSeconds: this.config.openclawHookTimeoutSeconds,
+      callbackUrl: this.config.agentCallbackUrl,
+      callbackToken: this.config.agentCallbackToken,
+      callbackBody: {
+        traceId: this.event.traceId,
+        agent: task.participantId,
+        logicalAgentId: task.participantId,
+        executionAgentId: target.executionAgentId,
+        argueTaskId: taskId,
+        taskKind: task.kind,
+        ...(task.kind === "round" ? { phase: task.phase, round: task.round } : {}),
       },
-      body: JSON.stringify({
-        message: buildArgueTaskMessage(task),
-        name: `MeowHook-Argue-${task.participantId}`,
-        agentId: target.executionAgentId,
-        sessionKey,
-        sessionMode: "sticky",
-        wakeMode: "now",
-        deliver: false,
-        timeoutSeconds: this.config.openclawHookTimeoutSeconds,
-        callback: {
-          url: this.config.agentCallbackUrl,
-          token: this.config.agentCallbackToken,
-          body: {
-            traceId: this.event.traceId,
-            logicalAgentId: task.participantId,
-            executionAgentId: target.executionAgentId,
-            argueTaskId: taskId,
-            taskKind: task.kind,
-            ...(task.kind === "round" ? { phase: task.phase, round: task.round } : {}),
-          },
-        },
-        context: {
-          traceId: this.event.traceId,
-          reply: this.event.reply,
-          raw: this.event.raw,
-        },
-      }),
+      requireTerminalResult: false,
     });
-
-    if (!response.ok) {
+    deferred.cancel = run.cancel;
+    try {
+      await run.started;
+      void run.completion;
+    } catch (error) {
       pendingArgueTasks.delete(taskId);
-      throw new Error(`openclaw_hook_http_${response.status}`);
-    }
-
-    const rawText = await response.text();
-    let parsed: unknown = {};
-    if (rawText.trim()) {
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        pendingArgueTasks.delete(taskId);
-        throw new Error("openclaw_hook_invalid_json");
-      }
-    }
-
-    const accepted = OpenClawHookAcceptedSchema.safeParse(parsed);
-    if (!accepted.success) {
-      pendingArgueTasks.delete(taskId);
-      throw new Error("openclaw_hook_unexpected_response");
-    }
-
-    if (accepted.data.error) {
-      pendingArgueTasks.delete(taskId);
-      throw new Error(`openclaw_hook_error_${accepted.data.error}`);
+      throw new Error(`openclaw_cli_spawn_failed: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     return {
@@ -143,6 +110,7 @@ export class OpenClawArgueDelegate implements AgentTaskDelegate {
     }
     if (!pending.done) {
       pending.done = true;
+      pending.cancel?.();
       pending.resolve({ ok: false, error: "cancelled" });
     }
     pendingArgueTasks.delete(taskId);
