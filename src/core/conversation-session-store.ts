@@ -27,6 +27,7 @@ const store: InMemoryConversationStore = {
   conversations: {}
 };
 
+const MAX_TIMER_DELAY_MS = 2_147_000_000;
 let monthlyResetTimer: NodeJS.Timeout | null = null;
 
 export function resolveConversationSessionKey(params: {
@@ -174,6 +175,11 @@ function resolveNextMonthlyReset(from: Date): Date {
   return nextMonth;
 }
 
+export function resolveMonthlyResetDelayMs(from: Date): number {
+  const untilReset = resolveNextMonthlyReset(from).getTime() - from.getTime();
+  return Math.min(MAX_TIMER_DELAY_MS, Math.max(1_000, untilReset));
+}
+
 function clearConversationStore(_reason: string): void {
   store.epoch = resolveEpochToken(new Date());
   store.conversations = {};
@@ -186,10 +192,12 @@ function scheduleMonthlyReset(): void {
   const loop = () => {
     const now = new Date();
     const next = resolveNextMonthlyReset(now);
-    const delayMs = Math.max(1_000, next.getTime() - now.getTime());
+    const delayMs = resolveMonthlyResetDelayMs(now);
 
     monthlyResetTimer = setTimeout(() => {
-      clearConversationStore("monthly-rotation");
+      if (Date.now() >= next.getTime()) {
+        clearConversationStore("monthly-rotation");
+      }
       monthlyResetTimer = null;
       loop();
     }, delayMs);

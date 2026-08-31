@@ -2,7 +2,8 @@ import { describe, expect, test, afterEach } from "vitest";
 import {
   __getConversationStoreSnapshotForTests,
   __resetConversationStoreForTests,
-  resolveConversationSessionKey
+  resolveConversationSessionKey,
+  resolveMonthlyResetDelayMs
 } from "../src/core/conversation-session-store.js";
 import type { CanonicalEvent } from "../src/types.js";
 
@@ -45,6 +46,14 @@ afterEach(() => {
 });
 
 describe("conversation session store", () => {
+  test("bounds long monthly reset timers to Node's supported range", () => {
+    const start = new Date("2026-09-01T01:00:00+09:00");
+    expect(resolveMonthlyResetDelayMs(start)).toBe(2_147_000_000);
+
+    const nearReset = new Date("2026-09-30T03:00:00+09:00");
+    expect(resolveMonthlyResetDelayMs(nearReset)).toBe(86_400_000);
+  });
+
   test("returns same session key for same issue + logical agent", () => {
     const event = makeIssueCommentEvent(123, false);
 
