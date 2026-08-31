@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { extractTerminalHookResult } from "./terminal-hook-result.js";
 
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
@@ -208,6 +211,9 @@ async function postCallback(params: OpenClawCliRunParams, outcome: OpenClawCliOu
 }
 
 export function launchOpenClawAgentRun(params: OpenClawCliRunParams): OpenClawCliRunHandle {
+  const promptDir = mkdtempSync(join(tmpdir(), "meowhook-openclaw-"));
+  const promptPath = join(promptDir, "prompt.txt");
+  writeFileSync(promptPath, params.message, { encoding: "utf8", mode: 0o600 });
   const child = spawn(
     params.cliPath,
     [
@@ -217,7 +223,7 @@ export function launchOpenClawAgentRun(params: OpenClawCliRunParams): OpenClawCl
       "--session-key",
       params.sessionKey,
       "--message-file",
-      "-",
+      promptPath,
       "--timeout",
       String(params.timeoutSeconds),
       "--json",
@@ -226,10 +232,7 @@ export function launchOpenClawAgentRun(params: OpenClawCliRunParams): OpenClawCl
   );
   const processResult = collectProcessResult(child, params.timeoutSeconds);
   const started = new Promise<void>((resolve, reject) => {
-    child.once("spawn", () => {
-      child.stdin?.end(params.message);
-      resolve();
-    });
+    child.once("spawn", resolve);
     child.once("error", (error) => reject(error));
   });
   const completion = started
@@ -239,6 +242,7 @@ export function launchOpenClawAgentRun(params: OpenClawCliRunParams): OpenClawCl
       });
       await postCallback(params, outcome);
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => rmSync(promptDir, { recursive: true, force: true }));
   return { started, completion, cancel: () => child.kill("SIGTERM") };
 }
