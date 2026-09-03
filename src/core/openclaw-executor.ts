@@ -1,7 +1,7 @@
 import type { AppConfig } from "../config.js";
 import type { CanonicalEvent, ExecutionResult } from "../types.js";
 import { buildAgentInstruction } from "./openclaw-contract.js";
-import { launchOpenClawAgentRun } from "./openclaw-cli-runner.js";
+import { launchOpenClawAgentRun, type OpenClawCliRunHandle } from "./openclaw-cli-runner.js";
 import { resolveKnownOpenClawSessionId } from "./openclaw-session-store.js";
 import { resolveConversationSessionKey } from "./conversation-session-store.js";
 
@@ -10,6 +10,25 @@ export interface OpenClawDispatchTarget {
   executionAgentId: string;
   sessionKey?: string;
   sessionMode?: "isolated" | "sticky";
+}
+
+export interface OpenClawDispatchOptions {
+  onCallbackDeliveryFailed?: (info: { traceId: string; logicalAgentId: string; detail: string }) => void;
+}
+
+// Live CLI runs keyed by trace + logical agent so the Ops dashboard can cancel them in-process.
+const activeRuns = new Map<string, OpenClawCliRunHandle>();
+
+function runKey(traceId: string, logicalAgentId: string): string {
+  return `${traceId}\u0000${logicalAgentId}`;
+}
+
+/** Sends SIGTERM to the live CLI run; the CLI aborts the Gateway run itself on termination. */
+export function cancelOpenClawRun(traceId: string, logicalAgentId: string): boolean {
+  const run = activeRuns.get(runKey(traceId, logicalAgentId));
+  if (!run) return false;
+  run.cancel();
+  return true;
 }
 
 export function resolveOpenClawDispatchTarget(
@@ -57,24 +76,35 @@ export function resolveOpenClawDispatchTarget(
   };
 }
 
-export async function dispatchToOpenClaw(config: AppConfig, event: CanonicalEvent): Promise<ExecutionResult> {
+export async function dispatchToOpenClaw(
+  config: AppConfig,
+  event: CanonicalEvent,
+  options: OpenClawDispatchOptions = {}
+): Promise<ExecutionResult> {
   const errors: Array<{ agent: string; error: string }> = [];
   const succeededAgents: string[] = [];
+  const succeededTargets: OpenClawDispatchTarget[] = [];
 
   const agents = event.routing.targetAgents.map((agent) => resolveOpenClawDispatchTarget(config, agent, event));
+  const invoke = (agent: OpenClawDispatchTarget) => invokeAgent(config, event, agent, event.routing.userPrompt, options);
   const runs = event.routing.dispatch === "sequential"
-    ? runSequential(agents, (agent) => invokeAgent(config, event, agent, event.routing.userPrompt))
-    : runParallel(agents, (agent) => invokeAgent(config, event, agent, event.routing.userPrompt));
+    ? runSequential(agents, invoke)
+    : runParallel(agents, invoke);
 
   const results = await runs;
-  for (const r of results) {
+  for (const [index, r] of results.entries()) {
     if (!r.ok) errors.push({ agent: r.agent, error: r.error ?? "unknown_error" });
-    else succeededAgents.push(r.agent);
+    else {
+      succeededAgents.push(r.agent);
+      // Report the session key the run was actually started with (isolated runs get a per-trace suffix).
+      succeededTargets.push({ ...agents[index], sessionKey: r.sessionKey });
+    }
   }
 
   return {
     accepted: errors.length < agents.length,
     succeededAgents,
+    succeededTargets,
     errors
   };
 }
@@ -83,8 +113,9 @@ async function invokeAgent(
   config: AppConfig,
   event: CanonicalEvent,
   target: OpenClawDispatchTarget,
-  userPrompt: string
-): Promise<{ ok: boolean; agent: string; error?: string }> {
+  userPrompt: string,
+  options: OpenClawDispatchOptions
+): Promise<{ ok: boolean; agent: string; sessionKey: string; error?: string }> {
   const baseSessionKey = target.sessionKey ?? `hook:meowhook:${target.logicalAgentId}`;
   const sessionKey = target.sessionMode === "isolated"
     ? `${baseSessionKey}:isolated:${event.traceId}`
@@ -116,16 +147,22 @@ async function invokeAgent(
       agent: target.logicalAgentId,
       logicalAgentId: target.logicalAgentId,
       executionAgentId: target.executionAgentId
-    }
+    },
+    onCallbackDeliveryFailed: (detail) =>
+      options.onCallbackDeliveryFailed?.({ traceId: event.traceId, logicalAgentId: target.logicalAgentId, detail })
   });
 
   try {
     await run.started;
-    void run.completion;
-    return { ok: true, agent: target.logicalAgentId };
+    const key = runKey(event.traceId, target.logicalAgentId);
+    activeRuns.set(key, run);
+    void run.completion.finally(() => {
+      if (activeRuns.get(key) === run) activeRuns.delete(key);
+    });
+    return { ok: true, agent: target.logicalAgentId, sessionKey };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, agent: target.logicalAgentId, error: `openclaw_cli_spawn_failed: ${detail}` };
+    return { ok: false, agent: target.logicalAgentId, sessionKey, error: `openclaw_cli_spawn_failed: ${detail}` };
   }
 }
 

@@ -45,6 +45,8 @@ export type OpenClawCliRunParams = {
   callbackToken: string;
   callbackBody: Record<string, unknown>;
   requireTerminalResult?: boolean;
+  /** Invoked once when every callback delivery attempt failed; the watchdog remains the final fallback. */
+  onCallbackDeliveryFailed?: (detail: string) => void;
 };
 
 export type OpenClawCliRunHandle = {
@@ -184,7 +186,10 @@ function collectProcessResult(
   });
 }
 
-export async function postCallback(params: OpenClawCliRunParams, outcome: OpenClawCliOutcome): Promise<void> {
+export async function postCallback(
+  params: OpenClawCliRunParams,
+  outcome: OpenClawCliOutcome,
+): Promise<{ delivered: true } | { delivered: false; detail: string }> {
   const body = {
     ...params.callbackBody,
     ok: outcome.ok,
@@ -192,6 +197,7 @@ export async function postCallback(params: OpenClawCliRunParams, outcome: OpenCl
     ...(outcome.error ? { error: outcome.error } : {}),
     ...(outcome.outputText ? { outputText: outcome.outputText } : {}),
   };
+  let detail = "callback_not_attempted";
   for (const delayMs of CALLBACK_RETRY_DELAYS_MS) {
     if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
     try {
@@ -203,11 +209,14 @@ export async function postCallback(params: OpenClawCliRunParams, outcome: OpenCl
         },
         body: JSON.stringify(body),
       });
-      if (response.ok) return;
-    } catch {
+      if (response.ok) return { delivered: true };
+      detail = `callback_rejected_http_${response.status}`;
+    } catch (error) {
       // Retry boundedly; the existing MeowHook watchdog remains the final fallback.
+      detail = `callback_request_failed: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
+  return { delivered: false, detail };
 }
 
 export function launchOpenClawAgentRun(params: OpenClawCliRunParams): OpenClawCliRunHandle {
@@ -240,7 +249,8 @@ export function launchOpenClawAgentRun(params: OpenClawCliRunParams): OpenClawCl
       const outcome = interpretOpenClawCliResult(await processResult, {
         requireTerminalResult: params.requireTerminalResult,
       });
-      await postCallback(params, outcome);
+      const delivery = await postCallback(params, outcome);
+      if (!delivery.delivered) params.onCallbackDeliveryFailed?.(delivery.detail);
     })
     .catch(() => undefined)
     .finally(() => rmSync(promptDir, { recursive: true, force: true }));

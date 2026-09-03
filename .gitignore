@@ -4,3 +4,6 @@ node_modules/
 .DS_Store
 coverage/
 dist/
+ops.sqlite
+ops.sqlite-shm
+ops.sqlite-wal

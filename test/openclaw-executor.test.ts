@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { dispatchToOpenClaw, resolveOpenClawDispatchTarget } from "../src/core/openclaw-executor.js";
+import { cancelOpenClawRun, dispatchToOpenClaw, resolveOpenClawDispatchTarget } from "../src/core/openclaw-executor.js";
 import { __resetConversationStoreForTests } from "../src/core/conversation-session-store.js";
 import type { AppConfig } from "../src/config.js";
 import type { CanonicalEvent } from "../src/types.js";
@@ -132,7 +132,18 @@ describe("dispatchToOpenClaw", () => {
 
     const result = await dispatchToOpenClaw(config, makeEvent());
 
-    expect(result).toEqual({ accepted: true, succeededAgents: ["onevtail"], errors: [] });
+    expect(result).toEqual({
+      accepted: true,
+      succeededAgents: ["onevtail"],
+      succeededTargets: [
+        expect.objectContaining({
+          logicalAgentId: "onevtail",
+          executionAgentId: "claude",
+          sessionMode: "sticky"
+        })
+      ],
+      errors: []
+    });
     expect(launchOpenClawAgentRun).toHaveBeenCalledTimes(1);
     const request = launchOpenClawAgentRun.mock.calls[0][0];
     expect(request.cliPath).toBe("/Users/onevcat/Projects/openclaw/openclaw.mjs");
@@ -214,7 +225,76 @@ describe("dispatchToOpenClaw", () => {
     await expect(dispatchToOpenClaw(makeConfig(), makeEvent())).resolves.toEqual({
       accepted: false,
       succeededAgents: [],
+      succeededTargets: [],
       errors: [{ agent: "onevtail", error: "openclaw_cli_spawn_failed: ENOENT" }]
+    });
+  });
+});
+
+describe("dispatchToOpenClaw run lifecycle", () => {
+  test("reports the isolated session key the run was actually started with", async () => {
+    const event = makeEvent();
+    event.raw.payload = {
+      repository: { owner: { login: "onevcat" }, name: "MeowHook" },
+      issue: { number: 9, pull_request: {} }
+    };
+    const config = makeConfig();
+    __resetConversationStoreForTests(new Date("2026-04-01T03:00:00+09:00"));
+    const resolved = resolveOpenClawDispatchTarget(config, "onevtail", event);
+    expect(resolved.sessionMode).toBe("sticky");
+
+    const result = await dispatchToOpenClaw(config, event);
+    const request = launchOpenClawAgentRun.mock.calls[0][0];
+    expect(result.succeededTargets[0].sessionKey).toBe(request.sessionKey);
+  });
+
+  test("suffixes isolated runs per trace and reports that key", async () => {
+    const config = makeConfig({ openclawAgentSessionKeys: { onevtail: "hook:meowhook:onevtail-acp" } });
+    const event = makeEvent();
+    event.raw.payload = { repository: { owner: { login: "onevcat" }, name: "MeowHook" }, issue: { number: 9 } };
+    vi.spyOn(await import("../src/core/conversation-session-store.js"), "resolveConversationSessionKey")
+      .mockReturnValue(undefined);
+
+    const result = await dispatchToOpenClaw(config, event);
+
+    const request = launchOpenClawAgentRun.mock.calls[0][0];
+    expect(request.sessionKey).toBe("hook:meowhook:onevtail-acp:isolated:trace_1");
+    expect(result.succeededTargets[0].sessionKey).toBe(request.sessionKey);
+  });
+
+  test("cancels a live run through its CLI handle and forgets it once it completes", async () => {
+    let finish!: () => void;
+    const cancel = vi.fn();
+    launchOpenClawAgentRun.mockReturnValue({
+      started: Promise.resolve(),
+      completion: new Promise<void>((resolve) => { finish = resolve; }),
+      cancel
+    });
+    const event = makeEvent();
+    event.traceId = "trace_cancel";
+
+    await dispatchToOpenClaw(makeConfig(), event);
+
+    expect(cancelOpenClawRun("trace_cancel", "onevtail")).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancelOpenClawRun("trace_cancel", "someone-else")).toBe(false);
+
+    finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(cancelOpenClawRun("trace_cancel", "onevtail")).toBe(false);
+  });
+
+  test("forwards callback delivery failures with trace and agent context", async () => {
+    const onCallbackDeliveryFailed = vi.fn();
+    await dispatchToOpenClaw(makeConfig(), makeEvent(), { onCallbackDeliveryFailed });
+
+    const request = launchOpenClawAgentRun.mock.calls[0][0];
+    request.onCallbackDeliveryFailed("callback_rejected_http_401");
+
+    expect(onCallbackDeliveryFailed).toHaveBeenCalledWith({
+      traceId: "trace_1",
+      logicalAgentId: "onevtail",
+      detail: "callback_rejected_http_401"
     });
   });
 });

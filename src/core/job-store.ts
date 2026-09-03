@@ -13,7 +13,9 @@ export interface JobState {
   pending: Set<string>;
   done: Set<string>;
   failed: Set<string>;
+  cancelled: Set<string>;
   summaries: Map<string, string>;
+  dispatchTargets: Map<string, { executionAgentId: string; sessionKey?: string }>;
   event: CanonicalEvent;
   workingReactionId: number | string | null;
   workingReactionActor: string | null;
@@ -32,14 +34,20 @@ export function createJob(
   workingReactionActor: string | null,
   timeoutSeconds: number,
   ciAutofixComments: CiAutofixCommentRef[] = [],
-  graceSeconds = 30
+  graceSeconds = 30,
+  dispatchTargets: Array<{ logicalAgentId: string; executionAgentId: string; sessionKey?: string }> = []
 ): void {
   jobs.set(traceId, {
     traceId,
     pending: new Set(agents),
     done: new Set(),
     failed: new Set(),
+    cancelled: new Set(),
     summaries: new Map(),
+    dispatchTargets: new Map(dispatchTargets.map((target) => [target.logicalAgentId, {
+      executionAgentId: target.executionAgentId,
+      sessionKey: target.sessionKey
+    }])),
     event,
     workingReactionId,
     workingReactionActor,
@@ -55,9 +63,8 @@ export function markAgentDone(traceId: string, agent: string, ok: boolean): JobS
   const job = jobs.get(traceId);
   if (!job) return null;
 
-  if (job.pending.has(agent)) {
-    job.pending.delete(agent);
-  }
+  if (!job.pending.has(agent)) return job;
+  job.pending.delete(agent);
 
   if (ok) {
     job.done.add(agent);
@@ -65,6 +72,14 @@ export function markAgentDone(traceId: string, agent: string, ok: boolean): JobS
     job.failed.add(agent);
   }
 
+  return job;
+}
+
+export function markAgentCancelled(traceId: string, agent: string): JobState | null {
+  const job = jobs.get(traceId);
+  if (!job || !job.pending.has(agent)) return job ?? null;
+  job.pending.delete(agent);
+  job.cancelled.add(agent);
   return job;
 }
 

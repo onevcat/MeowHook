@@ -104,7 +104,7 @@ describe("postCallback", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal("fetch", fetchMock);
 
-    await postCallback(params(), { ok: true, summary: "done" });
+    await expect(postCallback(params(), { ok: true, summary: "done" })).resolves.toEqual({ delivered: true });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -121,14 +121,27 @@ describe("postCallback", () => {
 
   test("retries a bounded number of times when the callback is rejected", async () => {
     vi.useFakeTimers();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 });
     vi.stubGlobal("fetch", fetchMock);
 
     const pending = postCallback(params(), { ok: false, error: "boom" });
     await vi.runAllTimersAsync();
-    await pending;
+    const delivery = await pending;
     vi.useRealTimers();
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(delivery).toEqual({ delivered: false, detail: "callback_rejected_http_401" });
+  });
+
+  test("reports the last network error when the callback never connects", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
+
+    const pending = postCallback(params(), { ok: true });
+    await vi.runAllTimersAsync();
+    const delivery = await pending;
+    vi.useRealTimers();
+
+    expect(delivery).toEqual({ delivered: false, detail: "callback_request_failed: ECONNREFUSED" });
   });
 });

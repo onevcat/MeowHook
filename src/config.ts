@@ -54,6 +54,10 @@ const EnvSchema = z.object({
   AGENT_CALLBACK_URL: z.string().url().default("http://127.0.0.1:4310/callbacks/agent-status"),
   AGENT_CALLBACK_TOKEN: z.string().min(1),
 
+  // Ops dashboard is intentionally unavailable until a password is configured.
+  OPS_DASHBOARD_PASSWORD: z.string().min(12).optional(),
+  OPS_STATE_DIR: z.string().default("~/.openclaw/data/meowhook"),
+
   BARK_URL: z.string().url().optional(),
   ALERT_EMAIL_WEBHOOK_URL: z.string().url().optional()
 });
@@ -117,6 +121,9 @@ export function loadConfig() {
 
     agentCallbackUrl: env.AGENT_CALLBACK_URL,
     agentCallbackToken: env.AGENT_CALLBACK_TOKEN,
+
+    opsDashboardPassword: env.OPS_DASHBOARD_PASSWORD,
+    opsStateDir: env.OPS_STATE_DIR,
 
     barkUrl: env.BARK_URL,
     alertEmailWebhookUrl: env.ALERT_EMAIL_WEBHOOK_URL

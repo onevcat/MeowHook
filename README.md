@@ -23,6 +23,24 @@ npm run dev:local
 - `POST /webhooks/github`
 - `POST /webhooks/linear`
 - `GET /healthz`
+- `GET /ops` (optional, password protected)
+
+### Ops dashboard
+
+设置 `OPS_DASHBOARD_PASSWORD` 后启用 `/ops` 本地运维面板。它展示
+`onevclaw`、`onevpaw` 与 `onevtail` 的当前及近期任务、polling 健康状态和每个
+agent 的进度，并可取消尚未完成的 OpenClaw 工作。任务历史保存在
+`OPS_STATE_DIR`（默认 `~/.openclaw/data/meowhook/ops.sqlite`）。
+
+面板使用 HTTP Basic Auth；未设置密码时端点刻意返回 404。服务应继续绑定
+`127.0.0.1`。若通过 Cloudflare Tunnel 暴露 webhook，请额外为 `/ops*` 配置单独的
+Cloudflare Access 身份策略；不要在 Tunnel 后将来源 IP 过滤作为主要保护措施。页面只会在
+打开时轮询 `/ops/api/state`，不会整页刷新。
+
+取消操作会优先终止 MeowHook 自己拉起的 `openclaw agent` 子进程（CLI 收到 SIGTERM 后会
+自行中止 Gateway 上的运行）；若本进程已不再持有该运行的句柄，则回退为
+`openclaw tasks cancel <session-key>`。仅当取消成功后任务才标记为已取消；否则保留运行态，
+并在面板记录取消错误。
 
 ## Quality
 

@@ -1,8 +1,10 @@
 import "dotenv/config";
-import Fastify, { type FastifyRequest } from "fastify";
+import dotenv from "dotenv";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import rawBody from "fastify-raw-body";
 import sensible from "@fastify/sensible";
 import pino, { type Logger } from "pino";
+import { timingSafeEqual } from "node:crypto";
 import { loadConfig } from "./config.js";
 import { GitHubSourceAdapter } from "./adapters/github-source.js";
 import { LinearSourceAdapter } from "./adapters/linear-source.js";
@@ -10,9 +12,9 @@ import { GitHubActionAdapter } from "./adapters/github-action.js";
 import { LinearActionAdapter } from "./adapters/linear-action.js";
 import { isDuplicate } from "./core/idempotency.js";
 import { checkWhitelist } from "./core/auth.js";
-import { dispatchToOpenClaw } from "./core/openclaw-executor.js";
+import { cancelOpenClawRun, dispatchToOpenClaw, type OpenClawDispatchOptions } from "./core/openclaw-executor.js";
 import { notifyEscalation } from "./core/notifier.js";
-import { createJob, finalizeJob, getTimedOutJobs, markAgentDone, setAgentSummary, type CiAutofixCommentRef, type JobState } from "./core/job-store.js";
+import { createJob, finalizeJob, getJob, getTimedOutJobs, markAgentCancelled, markAgentDone, setAgentSummary, type CiAutofixCommentRef, type JobState } from "./core/job-store.js";
 import { verifyWritebacks, WRITEBACK_CHECK_DELAY_MS } from "./core/writeback-verifier.js";
 import { decideRouting } from "./core/routing.js";
 import { agentToGithubLogin, buildCiAutofixLifecycleComment, type CiAutofixLifecycleTarget } from "./core/ci-autofix-lifecycle.js";
@@ -25,10 +27,20 @@ import { runArgueWorkflow } from "./core/argue/workflow.js";
 import { settleArgueTaskFromCallback } from "./core/argue/delegate.js";
 import { formatLogError } from "./core/error-format.js";
 import { applyTerminalHookVerdict } from "./core/terminal-hook-result.js";
+import { OpsStore, type OpsJobStatus } from "./core/ops-store.js";
+import { cancelOpenClawTask } from "./core/openclaw-control.js";
+import { renderOpsDashboard } from "./core/ops-dashboard.js";
+import { isOpsAvatarId, readOpsAvatar } from "./core/ops-avatars.js";
 import type { CanonicalEvent } from "./types.js";
+
+dotenv.config({
+  path: process.env.MEOWHOOK_LAUNCHD_ENV_FILE ?? ".meowhook-launchd.env",
+  override: true
+});
 
 const config = loadConfig();
 const logger = pino({ level: "info" });
+const opsStore = new OpsStore(config.opsStateDir);
 
 const app = Fastify({ logger: false, bodyLimit: 2 * 1024 * 1024 });
 await app.register(rawBody, {
@@ -65,6 +77,70 @@ app.get("/healthz", async () => ({
   ok: true,
   polling: getPollingStatus()
 }));
+
+app.get("/ops", async (request, reply) => {
+  if (!requireOpsAuth(request.headers.authorization, reply)) return;
+  return reply.type("text/html; charset=utf-8").send(renderOpsDashboard());
+});
+
+app.get("/ops/api/state", async (request, reply) => {
+  if (!requireOpsAuth(request.headers.authorization, reply)) return;
+  return {
+    now: new Date().toISOString(),
+    polling: getPollingStatus(),
+    ...opsStore.getDashboard()
+  };
+});
+
+app.get("/ops/assets/:avatarId", async (request, reply) => {
+  if (!requireOpsAuth(request.headers.authorization, reply)) return;
+  const avatarId = String((request.params as { avatarId?: string }).avatarId ?? "");
+  if (!isOpsAvatarId(avatarId)) return reply.code(404).send({ ok: false, reason: "avatar_not_found" });
+  try {
+    return reply.type("image/png").send(await readOpsAvatar(avatarId));
+  } catch (error) {
+    logger.warn({ avatarId, ...formatLogError(error) }, "ops avatar could not be loaded");
+    return reply.code(404).send({ ok: false, reason: "avatar_not_available" });
+  }
+});
+
+app.post("/ops/api/jobs/:traceId/cancel", async (request, reply) => {
+  if (!requireOpsAuth(request.headers.authorization, reply)) return;
+  const traceId = String((request.params as { traceId?: string }).traceId ?? "").trim();
+  const job = getJob(traceId);
+  if (!job) return reply.code(404).send({ ok: false, reason: "job_not_running" });
+  if (job.pending.size === 0) return reply.code(409).send({ ok: false, reason: "job_has_no_pending_agents" });
+
+  opsStore.markCancelling(traceId, "ops-dashboard");
+  const cancelledAgents: string[] = [];
+  const errors: Array<{ agent: string; error: string }> = [];
+
+  for (const agent of [...job.pending]) {
+    opsStore.markAgent(traceId, agent, "cancelling");
+    try {
+      // Prefer the in-process CLI handle; fall back to the Gateway task registry for runs we no longer hold.
+      if (!cancelOpenClawRun(traceId, agent)) {
+        const sessionKey = job.dispatchTargets.get(agent)?.sessionKey;
+        if (!sessionKey) throw new Error("openclaw_run_not_found");
+        await cancelOpenClawTask(config, sessionKey);
+      }
+      markAgentCancelled(traceId, agent);
+      opsStore.markAgent(traceId, agent, "cancelled", "Cancelled from Ops dashboard");
+      cancelledAgents.push(agent);
+    } catch (error) {
+      const detail = formatLogError(error).errorString;
+      errors.push({ agent, error: detail });
+      opsStore.markAgent(traceId, agent, "running");
+      opsStore.recordEvent(traceId, agent, "cancel_failed", "ops-dashboard", detail);
+    }
+  }
+
+  if (job.pending.size === 0) {
+    await settleTerminalJob(job, "cancelled");
+  }
+
+  return reply.code(errors.length === 0 ? 200 : 207).send({ ok: errors.length === 0, cancelledAgents, errors });
+});
 
 app.post("/webhooks/github", { config: { rawBody: true } }, async (request, reply) => {
   const rawBody = ((request as FastifyRequest & { rawBody?: string }).rawBody ?? "");
@@ -246,7 +322,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     )
     : null;
 
-  const result = await dispatchToOpenClaw(config, event);
+  const result = await dispatchToOpenClaw(config, event, openClawDispatchOptions);
   if (!result.accepted) {
     if (workingReactionId) {
       await safeReaction(
@@ -289,8 +365,12 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     workingReactionId,
     reactionActor,
     config.openclawHookTimeoutSeconds,
-    ciAutofixComments
+    ciAutofixComments,
+    30,
+    result.succeededTargets
   );
+  const createdJob = getJob(event.traceId);
+  if (createdJob) opsStore.recordJob(event, result.succeededTargets, createdJob.deadlineAt);
 
   if (ciAutofixTarget) {
     const ciKey = buildCiAutofixKey(ciAutofixTarget, event.routing.targetAgents[0] ?? "unknown");
@@ -373,7 +453,7 @@ app.post("/webhooks/linear", { config: { rawBody: true } }, async (request, repl
     return reply.code(200).send({ ok: true, ignored: true });
   }
 
-  const result = await dispatchToOpenClaw(config, event);
+  const result = await dispatchToOpenClaw(config, event, openClawDispatchOptions);
   if (!result.accepted) {
     await notifyEscalation(
       config,
@@ -406,8 +486,12 @@ app.post("/webhooks/linear", { config: { rawBody: true } }, async (request, repl
     linearWorkingReactionId,
     null,
     config.openclawHookTimeoutSeconds,
-    []
+    [],
+    30,
+    result.succeededTargets
   );
+  const createdJob = getJob(event.traceId);
+  if (createdJob) opsStore.recordJob(event, result.succeededTargets, createdJob.deadlineAt);
 
   logger.info({
     traceId: event.traceId,
@@ -439,14 +523,22 @@ app.post("/callbacks/agent-status", async (request, reply) => {
   }
 
   const logicalAgentId = resolveLogicalAgentIdFromCallback(payload);
+  const wasPending = getJob(payload.traceId)?.pending.has(logicalAgentId) ?? false;
   const job = markAgentDone(payload.traceId, logicalAgentId, payload.ok);
-  if (payload.summary) {
+  if (payload.summary && wasPending) {
     setAgentSummary(payload.traceId, logicalAgentId, payload.summary);
   }
   if (!job) {
     logger.warn({ traceId: payload.traceId, agent: payload.agent, logicalAgentId }, "callback for unknown job");
     return reply.code(200).send({ ok: true, ignored: true });
   }
+
+  if (!wasPending) {
+    logger.info({ traceId: payload.traceId, agent: logicalAgentId }, "late callback ignored");
+    return reply.code(200).send({ ok: true, ignored: true });
+  }
+
+  opsStore.markAgent(payload.traceId, logicalAgentId, payload.ok ? "done" : "failed", payload.summary);
 
   logger.info({
     traceId: payload.traceId,
@@ -475,93 +567,12 @@ app.post("/callbacks/agent-status", async (request, reply) => {
   }
 
   if (job.pending.size === 0) {
-    const isGithub = job.event.source.platform === "github";
-    const isLinear = job.event.source.platform === "linear";
-
-    if (isGithub && typeof job.workingReactionId === "number") {
-      const workingReactionId = job.workingReactionId;
-      await safeReaction(
-        () => githubAction.clearReaction(job.event, workingReactionId, job.workingReactionActor ?? undefined),
-        logger,
-        payload.traceId,
-        "clear-working"
-      );
-    }
-
-    if (isLinear && typeof job.workingReactionId === "string") {
-      await safeLinearReaction(
-        () => linearAction.clearReaction(job.event, job.workingReactionId as string),
-        logger,
-        payload.traceId,
-        "clear-working"
-      );
-    }
-
-    const canGithubReact = isGithub && hasCommentTarget(job.event.reply.targetRef);
-    if (canGithubReact) {
-      if (job.failed.size === 0) {
-        await safeReaction(
-          () => githubAction.markDone(job.event, job.workingReactionActor ?? undefined),
-          logger,
-          payload.traceId,
-          "done"
-        );
-      } else {
-        await safeReaction(
-          () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
-          logger,
-          payload.traceId,
-          "failed"
-        );
-      }
-    }
-
-    if (isLinear) {
-      if (job.failed.size === 0) {
-        await safeLinearReaction(
-          () => linearAction.markDone(job.event),
-          logger,
-          payload.traceId,
-          "done"
-        );
-      } else {
-        await safeLinearReaction(
-          () => linearAction.markFailed(job.event),
-          logger,
-          payload.traceId,
-          "failed"
-        );
-      }
-    }
-
-    await safeUpdateCiAutofixComments(
-      job,
-      job.failed.size === 0 ? "succeeded" : "failed",
-      summarizeCiAutofixJob(job)
-    );
-
-    const doneAgents = [...job.done];
-    const summaries = new Map(job.summaries);
-    const createdAt = job.createdAt;
-    const event = job.event;
-    releaseCiAutofixLock(payload.traceId);
-    finalizeJob(payload.traceId);
-
-    if (doneAgents.length > 0) {
-      setTimeout(() => {
-        verifyWritebacks({
-          traceId: payload.traceId,
-          event,
-          doneAgents,
-          summaries,
-          createdAt,
-          githubAction,
-          logger
-        }).catch((err) => {
-          logger.error({ traceId: payload.traceId, err }, "writeback verification failed");
-        });
-      }, WRITEBACK_CHECK_DELAY_MS);
-    }
+    const status: OpsJobStatus = job.failed.size > 0
+      ? "failed"
+      : job.cancelled.size > 0
+        ? "cancelled"
+        : "succeeded";
+    await settleTerminalJob(job, status);
   }
 
   return reply.code(200).send({ ok: true });
@@ -595,10 +606,126 @@ function isSupportedLinearEvent(eventType: string): boolean {
     || eventType === "issue.update";
 }
 
+function requireOpsAuth(authorization: string | undefined, reply: FastifyReply): boolean {
+  const expectedPassword = config.opsDashboardPassword;
+  if (!expectedPassword) {
+    reply.code(404).send({ ok: false, reason: "ops_dashboard_not_configured" });
+    return false;
+  }
+
+  const encoded = authorization?.startsWith("Basic ") ? authorization.slice(6) : undefined;
+  let password: string | undefined;
+  try {
+    const decoded = encoded ? Buffer.from(encoded, "base64").toString("utf8") : "";
+    const separator = decoded.indexOf(":");
+    password = separator >= 0 ? decoded.slice(separator + 1) : undefined;
+  } catch {
+    password = undefined;
+  }
+
+  const provided = Buffer.from(password ?? "", "utf8");
+  const expected = Buffer.from(expectedPassword, "utf8");
+  const allowed = provided.length === expected.length && timingSafeEqual(provided, expected);
+  if (allowed) return true;
+
+  reply.header("WWW-Authenticate", 'Basic realm="MeowHook Ops", charset="UTF-8"');
+  reply.code(401).send({ ok: false, reason: "ops_auth_required" });
+  return false;
+}
+
+// A lost callback used to surface only as a watchdog timeout an hour later; make it loud immediately.
+const openClawDispatchOptions: OpenClawDispatchOptions = {
+  onCallbackDeliveryFailed: ({ traceId, logicalAgentId, detail }) => {
+    logger.error({ traceId, agent: logicalAgentId, detail }, "agent callback delivery failed; watchdog will settle the job");
+    void notifyEscalation(
+      config,
+      "MeowHook: agent callback delivery failed",
+      JSON.stringify({ traceId, agent: logicalAgentId, detail }, null, 2)
+    ).catch((error) => {
+      logger.warn({ traceId, ...formatLogError(error) }, "escalation for callback delivery failure failed");
+    });
+  }
+};
+
 function resolveReactionActor(event: { routing: { targetAgents: string[]; mentionedAgents: string[] } }): string | null {
   const firstTarget = event.routing.targetAgents[0];
   if (!firstTarget) return null;
   return agentToGithubLogin(firstTarget);
+}
+
+async function settleTerminalJob(
+  job: JobState,
+  status: Exclude<OpsJobStatus, "running" | "cancelling">
+): Promise<void> {
+  const isGithub = job.event.source.platform === "github";
+  const isLinear = job.event.source.platform === "linear";
+
+  if (isGithub && typeof job.workingReactionId === "number") {
+    await safeReaction(
+      () => githubAction.clearReaction(job.event, job.workingReactionId as number, job.workingReactionActor ?? undefined),
+      logger,
+      job.traceId,
+      "clear-working"
+    );
+  }
+
+  if (isLinear && typeof job.workingReactionId === "string") {
+    const workingReactionId = job.workingReactionId;
+    await safeLinearReaction(
+      () => linearAction.clearReaction(job.event, workingReactionId),
+      logger,
+      job.traceId,
+      "clear-working"
+    );
+  }
+
+  if (status !== "cancelled" && isGithub && hasCommentTarget(job.event.reply.targetRef)) {
+    await safeReaction(
+      () => status === "succeeded"
+        ? githubAction.markDone(job.event, job.workingReactionActor ?? undefined)
+        : githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
+      logger,
+      job.traceId,
+      status === "succeeded" ? "done" : "failed"
+    );
+  }
+
+  if (status !== "cancelled" && isLinear) {
+    await safeLinearReaction(
+      () => status === "succeeded" ? linearAction.markDone(job.event) : linearAction.markFailed(job.event),
+      logger,
+      job.traceId,
+      status === "succeeded" ? "done" : "failed"
+    );
+  }
+
+  const ciStatus = status === "succeeded" ? "succeeded" : status === "timed_out" ? "timed_out" : "failed";
+  const ciSummary = status === "cancelled" ? "Cancelled from Ops dashboard" : summarizeCiAutofixJob(job);
+  await safeUpdateCiAutofixComments(job, ciStatus, ciSummary);
+
+  const doneAgents = [...job.done];
+  const summaries = new Map(job.summaries);
+  const createdAt = job.createdAt;
+  const event = job.event;
+  opsStore.finishJob(job.traceId, status);
+  releaseCiAutofixLock(job.traceId);
+  finalizeJob(job.traceId);
+
+  if (status !== "cancelled" && doneAgents.length > 0) {
+    setTimeout(() => {
+      verifyWritebacks({
+        traceId: job.traceId,
+        event,
+        doneAgents,
+        summaries,
+        createdAt,
+        githubAction,
+        logger
+      }).catch((err) => {
+        logger.error({ traceId: job.traceId, err }, "writeback verification failed");
+      });
+    }, WRITEBACK_CHECK_DELAY_MS);
+  }
 }
 
 async function handleTimedOutJobs(): Promise<void> {
@@ -614,46 +741,6 @@ async function handleTimedOutJobs(): Promise<void> {
       },
       "job timed out waiting for agent callbacks"
     );
-
-    const isGithub = job.event.source.platform === "github";
-    const isLinear = job.event.source.platform === "linear";
-
-    if (isGithub && typeof job.workingReactionId === "number") {
-      const workingReactionId = job.workingReactionId;
-      await safeReaction(
-        () => githubAction.clearReaction(job.event, workingReactionId, job.workingReactionActor ?? undefined),
-        logger,
-        job.traceId,
-        "clear-working"
-      );
-    }
-
-    if (isLinear && typeof job.workingReactionId === "string") {
-      await safeLinearReaction(
-        () => linearAction.clearReaction(job.event, job.workingReactionId as string),
-        logger,
-        job.traceId,
-        "clear-working"
-      );
-    }
-
-    if (isGithub && hasCommentTarget(job.event.reply.targetRef)) {
-      await safeReaction(
-        () => githubAction.markFailed(job.event, job.workingReactionActor ?? undefined),
-        logger,
-        job.traceId,
-        "failed"
-      );
-    }
-
-    if (isLinear) {
-      await safeLinearReaction(
-        () => linearAction.markFailed(job.event),
-        logger,
-        job.traceId,
-        "failed"
-      );
-    }
 
     await notifyEscalation(
       config,
@@ -671,10 +758,10 @@ async function handleTimedOutJobs(): Promise<void> {
       )
     );
 
-    await safeUpdateCiAutofixComments(job, "timed_out", summarizeCiAutofixJob(job));
-
-    releaseCiAutofixLock(job.traceId);
-    finalizeJob(job.traceId);
+    for (const agent of job.pending) {
+      opsStore.markAgent(job.traceId, agent, "timed_out", "Callback timed out");
+    }
+    await settleTerminalJob(job, "timed_out");
   }
 }
 
