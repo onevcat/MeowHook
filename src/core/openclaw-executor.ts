@@ -1,10 +1,8 @@
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import type { AppConfig } from "../config.js";
 import type { CanonicalEvent, ExecutionResult } from "../types.js";
 import { buildAgentInstruction } from "./openclaw-contract.js";
 import { launchOpenClawAgentRun } from "./openclaw-cli-runner.js";
+import { resolveKnownOpenClawSessionId } from "./openclaw-session-store.js";
 import { resolveConversationSessionKey } from "./conversation-session-store.js";
 
 export interface OpenClawDispatchTarget {
@@ -155,31 +153,4 @@ function toFooterSessionRef(sessionKey?: string): string | undefined {
   }
 
   return trimmed;
-}
-
-function resolveKnownOpenClawSessionId(executionAgentId: string, sessionKey?: string): string | undefined {
-  const normalizedSessionKey = sessionKey?.trim();
-  if (!normalizedSessionKey) return undefined;
-
-  const normalizedAgentId = executionAgentId.trim();
-  if (!normalizedAgentId) return undefined;
-
-  const sessionsRoot = process.env.OPENCLAW_AGENT_SESSIONS_ROOT?.trim()
-    || join(homedir(), ".openclaw", "agents");
-  const storePath = join(sessionsRoot, normalizedAgentId, "sessions", "sessions.json");
-
-  try {
-    const raw = readFileSync(storePath, "utf8");
-    const parsed = JSON.parse(raw) as Record<string, { sessionId?: unknown }>;
-    const primaryKey = `agent:${normalizedAgentId}:${normalizedSessionKey}`;
-    const fallbackKey = normalizedSessionKey;
-
-    const sessionId = parsed[primaryKey]?.sessionId ?? parsed[fallbackKey]?.sessionId;
-    if (typeof sessionId === "string" && sessionId.trim()) {
-      return sessionId;
-    }
-    return undefined;
-  } catch {
-    return undefined;
-  }
 }

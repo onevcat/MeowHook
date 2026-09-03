@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { dispatchToOpenClaw, resolveOpenClawDispatchTarget } from "../src/core/openclaw-executor.js";
 import { __resetConversationStoreForTests } from "../src/core/conversation-session-store.js";
@@ -171,6 +175,34 @@ describe("dispatchToOpenClaw", () => {
     const [first, second, third] = launchOpenClawAgentRun.mock.calls.map((call) => call[0]);
     expect(first.sessionKey).toBe(third.sessionKey);
     expect(first.sessionKey).not.toBe(second.sessionKey);
+  });
+
+  test("shows the known OpenClaw session uuid in the footer for an existing sticky session", async () => {
+    const sessionsRoot = mkdtempSync(join(tmpdir(), "meowhook-executor-sessions-"));
+    process.env.OPENCLAW_AGENT_SESSIONS_ROOT = sessionsRoot;
+    try {
+      const config = makeConfig();
+      const target = resolveOpenClawDispatchTarget(config, "onevtail", makeEvent());
+      const storeDir = join(sessionsRoot, "onevtail", "agent");
+      mkdirSync(storeDir, { recursive: true });
+      const db = new DatabaseSync(join(storeDir, "openclaw-agent.sqlite"));
+      db.exec("CREATE TABLE session_nodes (session_key TEXT PRIMARY KEY, current_session_id TEXT NOT NULL)");
+      db.prepare("INSERT INTO session_nodes VALUES (?, ?)").run(
+        `agent:onevtail:${target.sessionKey}`,
+        "123e4567-e89b-12d3-a456-426614174000"
+      );
+      db.close();
+
+      await dispatchToOpenClaw(config, makeEvent());
+
+      const request = launchOpenClawAgentRun.mock.calls[0][0];
+      expect(request.sessionKey).toBe(target.sessionKey);
+      expect(request.message).toContain("> 🆔 123e4567-e89b-12d3-a456-426614174000");
+      expect(request.message).not.toContain("OPENCLAW_SESSION_ID:-pending");
+    } finally {
+      delete process.env.OPENCLAW_AGENT_SESSIONS_ROOT;
+      rmSync(sessionsRoot, { recursive: true, force: true });
+    }
   });
 
   test("reports admission failure when the CLI process cannot start", async () => {
