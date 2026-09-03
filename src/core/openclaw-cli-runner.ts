@@ -184,7 +184,7 @@ function collectProcessResult(
   });
 }
 
-async function postCallback(params: OpenClawCliRunParams, outcome: OpenClawCliOutcome): Promise<void> {
+export async function postCallback(params: OpenClawCliRunParams, outcome: OpenClawCliOutcome): Promise<void> {
   const body = {
     ...params.callbackBody,
     ok: outcome.ok,
@@ -199,7 +199,7 @@ async function postCallback(params: OpenClawCliRunParams, outcome: OpenClawCliOu
         method: "POST",
         headers: {
           "content-type": "application/json",
-          authorization: `Bearer ${params.callbackToken}`,
+          "x-meowhook-callback-token": params.callbackToken,
         },
         body: JSON.stringify(body),
       });

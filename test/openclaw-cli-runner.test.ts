@@ -1,5 +1,5 @@
-import { describe, expect, test } from "vitest";
-import { interpretOpenClawCliResult } from "../src/core/openclaw-cli-runner.js";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { interpretOpenClawCliResult, postCallback } from "../src/core/openclaw-cli-runner.js";
 
 function result(overrides: Partial<Parameters<typeof interpretOpenClawCliResult>[0]> = {}) {
   return interpretOpenClawCliResult({
@@ -79,5 +79,56 @@ describe("interpretOpenClawCliResult", () => {
       ok: false,
       error: "openclaw_cli_empty_output",
     });
+  });
+});
+
+describe("postCallback", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function params() {
+    return {
+      cliPath: "openclaw",
+      agentId: "main",
+      sessionKey: "hook:meowhook:main",
+      message: "do it",
+      timeoutSeconds: 60,
+      callbackUrl: "http://127.0.0.1:4310/callbacks/agent-status",
+      callbackToken: "callback-token",
+      callbackBody: { traceId: "trace-1", agent: "main" },
+    };
+  }
+
+  test("sends the token in the header MeowHook validates", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await postCallback(params(), { ok: true, summary: "done" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:4310/callbacks/agent-status");
+    expect(init.headers).toMatchObject({ "x-meowhook-callback-token": "callback-token" });
+    expect(init.headers).not.toHaveProperty("authorization");
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      traceId: "trace-1",
+      agent: "main",
+      ok: true,
+      summary: "done",
+    });
+  });
+
+  test("retries a bounded number of times when the callback is rejected", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = postCallback(params(), { ok: false, error: "boom" });
+    await vi.runAllTimersAsync();
+    await pending;
+    vi.useRealTimers();
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
