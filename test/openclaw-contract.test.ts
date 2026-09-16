@@ -99,6 +99,28 @@ describe("buildAgentInstruction", () => {
     expect(instruction).not.toContain("sessionId:");
   });
 
+  test("attempts a GitHub comment before requesting repository access", () => {
+    const targetRef = JSON.stringify({
+      owner: "outside-org",
+      repo: "public-repo",
+      commentId: 123,
+    });
+
+    const instruction = buildAgentInstruction(makeEvent(targetRef), "onevtail", {
+      executionAgentId: "onevtail",
+      sessionKey: "hook:meowhook:onevtail",
+      repoAccessScript: "/usr/local/bin/ensure-repo-access",
+    });
+
+    expect(instruction).toContain("READ/PULL does not prove that you cannot comment");
+    expect(instruction).toContain("Always attempt the requested GitHub comment once before requesting repository access");
+    expect(instruction).toContain("only when that failure is clearly an authorization or permission error");
+    const commentCommandIndex = instruction.indexOf('gh --as onevtail issue comment "$ISSUE_NUM"');
+    const accessCommandIndex = instruction.indexOf("/usr/local/bin/ensure-repo-access outside-org/public-repo onevtail push");
+    expect(commentCommandIndex).toBeGreaterThan(-1);
+    expect(commentCommandIndex).toBeLessThan(accessCommandIndex);
+  });
+
   test("builds CI autofix contract for workflow_run target", () => {
     const targetRef = JSON.stringify({
       owner: "onevcat",

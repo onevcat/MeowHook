@@ -89,21 +89,24 @@ export function buildAgentInstruction(
     "",
     "Recommended GitHub writeback steps:",
     target
-      ? `- Preflight access: gh repo view ${target.owner}/${target.repo} --json viewerPermission --jq .viewerPermission`
-      : "- Parse owner/repo/commentId from reply.targetRef first, then run preflight gh repo view owner/repo.",
-    "- If preflight fails and REPO_ACCESS_SCRIPT is configured, run auto-access script:",
-    repoAccessCommand ? `  ${repoAccessCommand}` : "  ${REPO_ACCESS_SCRIPT} <owner/repo> <agent-login> push",
-    "- Re-run preflight to ensure permission is ready.",
+      ? `- Optional preflight: gh repo view ${target.owner}/${target.repo} --json viewerPermission --jq .viewerPermission`
+      : "- Parse owner/repo/commentId from reply.targetRef first; a repo preflight is optional.",
+    "- A viewerPermission value of READ/PULL does not prove that you cannot comment, particularly on an unlocked public issue or pull request. Never request repository access from that value alone.",
     "- Extract issue/PR number from source comment (works for both issues and PRs):",
     target
       ? `  ISSUE_NUM=$(gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId} --jq '.issue_url | split("/") | last')`
       : "  ISSUE_NUM=$(gh api repos/<owner>/<repo>/issues/comments/<commentId> --jq '.issue_url | split(\"/\") | last')",
     "- Write reply to /tmp/mh-reply.md, append the compact diagnostics footer block at the end, then post:",
     target
-      ? `  gh issue comment "$ISSUE_NUM" --repo ${target.owner}/${target.repo} --body-file /tmp/mh-reply.md`
-      : '  gh issue comment "$ISSUE_NUM" --repo <owner>/<repo> --body-file /tmp/mh-reply.md',
+      ? `  gh --as ${ghLoginForAccess} issue comment "$ISSUE_NUM" --repo ${target.owner}/${target.repo} --body-file /tmp/mh-reply.md`
+      : `  gh --as ${ghLoginForAccess} issue comment "$ISSUE_NUM" --repo <owner>/<repo> --body-file /tmp/mh-reply.md`,
     "  Note: gh issue comment works for both issues and PRs — no need to distinguish.",
 
+    "- Always attempt the requested GitHub comment once before requesting repository access.",
+    "- If that attempt fails, run REPO_ACCESS_SCRIPT and retry the exact same post once only when that failure is clearly an authorization or permission error:",
+    repoAccessCommand ? `  ${repoAccessCommand}` : "  ${REPO_ACCESS_SCRIPT} <owner/repo> <agent-login> push",
+    "- After a successful access script, optionally re-run the preflight, then retry the same comment exactly once.",
+    "- Do not run the access script for a non-permission failure, and do not request access before the first comment attempt.",
     "",
     "MeowHook awaits this run through the Gateway-backed OpenClaw CLI; do not send a manual callback.",
     "",
