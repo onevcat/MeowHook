@@ -51,6 +51,13 @@ export function buildAgentInstruction(
   const repoAccessCommand = repoAccessScript
     ? formatRepoAccessCommand(repoAccessScript, target, ghLoginForAccess)
     : null;
+  // Rendered at the write step, not only in the contract header: OpenClaw may drop the head of this
+  // instruction when it reassembles context for a continuation turn.
+  const footerLines = [
+    `> 🧵 ${event.traceId} · 🐾 ${logicalAgentId} → ${diagnostics?.executionAgentId ?? logicalAgentId}`,
+    `> 🪝 ${diagnostics?.sessionRef ?? diagnostics?.sessionKey ?? "hook:meowhook"}`,
+    `> 🆔 ${diagnostics?.sessionId ?? "${OPENCLAW_SESSION_ID:-pending}"}`
+  ];
 
   return [
     `You are ${logicalAgentId}.`,
@@ -70,11 +77,8 @@ export function buildAgentInstruction(
     `   If result is not exactly '${ghLoginForAccess}', STOP and report failure via callback (do not post as another user).`,
     "4) Use ONLY reply.targetRef as the writeback target.",
     "5) Append a compact diagnostics footer at the very end of the GitHub comment.",
-    "6) The diagnostics footer MUST use quote lines and include these exact lines (🆔 should resolve from OPENCLAW_SESSION_ID when available):",
-    `   > 🧵 ${event.traceId} · 🐾 ${logicalAgentId} → ${diagnostics?.executionAgentId ?? logicalAgentId}`,
-    `   > 🪝 ${diagnostics?.sessionRef ?? diagnostics?.sessionKey ?? "hook:meowhook"}`,
-    `   > 🆔 ${diagnostics?.sessionId ?? "${OPENCLAW_SESSION_ID:-pending}"}`,
-    "7) Keep the footer minimal. Use icons as labels and do not add extra textual labels like traceId/logicalAgent/executionAgent/hookSession/sessionId.",
+    "6) The exact footer lines are listed in the writeback steps below; copy them verbatim as visible quote lines (🆔 should resolve from OPENCLAW_SESSION_ID when available).",
+    "7) Keep the footer minimal. Icons are the only labels: do not add textual or key=value labels, and never move the footer into an HTML comment.",
     "8) Treat GitHub comments as human-facing public conversation: write natural, decision-relevant prose and include discussion/tradeoffs when useful.",
     "9) Do not paste raw tool/bash output into GitHub comments. Summarize command results instead, and never include local absolute paths, callback URLs, raw webhook payloads, full command logs, stack traces, environment dumps, or exhaustive lint/test output.",
     "10) If GitHub comment fails (auth/permission/API), return a structured error message including root cause and command output via the hook result, not as a public comment.",
@@ -96,7 +100,10 @@ export function buildAgentInstruction(
     target
       ? `  ISSUE_NUM=$(gh api repos/${target.owner}/${target.repo}/issues/comments/${target.commentId} --jq '.issue_url | split("/") | last')`
       : "  ISSUE_NUM=$(gh api repos/<owner>/<repo>/issues/comments/<commentId> --jq '.issue_url | split(\"/\") | last')",
-    "- Write reply to /tmp/mh-reply.md, append the compact diagnostics footer block at the end, then post:",
+    "- Write reply to /tmp/mh-reply.md, append the compact diagnostics footer block at the end, then post.",
+    "  The footer block is exactly these visible quote lines, separated from the reply by one blank line:",
+    ...footerLines.map((line) => `  ${line}`),
+    "- Post:",
     target
       ? `  gh --as ${ghLoginForAccess} issue comment "$ISSUE_NUM" --repo ${target.owner}/${target.repo} --body-file /tmp/mh-reply.md`
       : `  gh --as ${ghLoginForAccess} issue comment "$ISSUE_NUM" --repo <owner>/<repo> --body-file /tmp/mh-reply.md`,
@@ -256,6 +263,10 @@ function buildLinearIssueInstruction(
 
 function buildTerminalHookResultContract(): string[] {
   return [
+    "Single-turn contract:",
+    "- MeowHook only observes the turn it started. When that turn ends, the task is settled from its final response; any later continuation is never reported back.",
+    "- NEVER call sessions_yield, and never end or pause this turn to wait for subagents, background processes, or scheduled follow-ups.",
+    "- If you delegate to subagents, wait for them inside this same turn (e.g. the subagents tool with action=wait), then finish the writeback and the final response yourself.",
     "Terminal hook callback contract:",
     "- Your final response for this hook task MUST end with exactly one machine-readable block using these tags:",
     "  <openclaw_hook_result>",

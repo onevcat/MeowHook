@@ -97,6 +97,51 @@ describe("buildAgentInstruction", () => {
     expect(instruction).not.toContain("executionAgent:");
     expect(instruction).not.toContain("hookSession:");
     expect(instruction).not.toContain("sessionId:");
+    expect(instruction).not.toContain("traceId/logicalAgent");
+    expect(instruction).toContain("never move the footer into an HTML comment");
+  });
+
+  test("renders the exact footer lines at the write step so a truncated contract header cannot lose them", () => {
+    const targetRef = JSON.stringify({
+      owner: "onevcat",
+      repo: "MeowHook",
+      commentId: 123
+    });
+
+    const instruction = buildAgentInstruction(makeEvent(targetRef), "onevtail", {
+      executionAgentId: "claude",
+      sessionKey: "hook:meowhook:onevtail-acp",
+      sessionRef: "gh:onevcat:meowhook:issue:123:onevtail:m202604",
+      sessionId: "123e4567-e89b-12d3-a456-426614174000"
+    });
+
+    const writeStepIndex = instruction.indexOf("Write reply to /tmp/mh-reply.md");
+    const footerIndex = instruction.indexOf("  > 🧵 trace_1 · 🐾 onevtail → claude");
+    const postIndex = instruction.indexOf('gh --as onevtail issue comment "$ISSUE_NUM"');
+    expect(writeStepIndex).toBeGreaterThan(-1);
+    expect(footerIndex).toBeGreaterThan(writeStepIndex);
+    expect(postIndex).toBeGreaterThan(footerIndex);
+    expect(instruction.slice(footerIndex, postIndex)).toContain("  > 🆔 123e4567-e89b-12d3-a456-426614174000");
+  });
+
+  test("forbids yielding the turn in every hook contract", () => {
+    const commentRef = JSON.stringify({ owner: "onevcat", repo: "MeowHook", commentId: 123 });
+    const ciRef = JSON.stringify({
+      owner: "onevcat",
+      repo: "MeowHook",
+      workflowRunId: 9527,
+      ciAutofix: true
+    });
+    const linearRef = JSON.stringify({ platform: "linear", issueId: "CLAW-22" });
+
+    for (const targetRef of [commentRef, ciRef, linearRef]) {
+      const instruction = buildAgentInstruction(makeEvent(targetRef), "onevpaw", {
+        executionAgentId: "onevpaw",
+        sessionKey: "hook:meowhook:onevpaw"
+      });
+      expect(instruction).toContain("NEVER call sessions_yield");
+      expect(instruction).toContain("subagents tool with action=wait");
+    }
   });
 
   test("attempts a GitHub comment before requesting repository access", () => {
