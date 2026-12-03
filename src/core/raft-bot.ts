@@ -150,6 +150,7 @@ export class RaftBot {
         `@${job.handle} GitHub request from ${job.actor}: ${sourceLink}`,
         "Process the signed request below within your existing permissions. Use your own GitHub identity.",
         `Request: ${JSON.stringify(prompt)}`,
+        "For repair requests, including questions about how to fix a failure, implement and verify the authorized fix or report the specific blocker. Respect requests for diagnosis only.",
         ...(review ? ["Read the linked review comment and post your result in the PR conversation."] : []),
         "End your GitHub result comment with a blank line followed by this exact Markdown blockquote:",
         `> 🧵 MH-${job.key}`,
