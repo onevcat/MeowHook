@@ -4,7 +4,7 @@
 
 MeowHook 是一个可扩展的事件驱动 Agent 网关：
 
-> 任意事件源（Webhook） → 统一路由/最小解析 → OpenClaw 执行 → 回写到原平台
+> 任意事件源（Webhook） → 统一路由/最小解析 → Raft 或 OpenClaw 执行 → 回写到原平台
 
 当前支持 GitHub 与 Linear 触发：
 - GitHub：评论 mention 与 CI 失败自愈触发
@@ -83,4 +83,4 @@ GITHUB_WEBHOOK_SECRET=replace-with-secret npm run smoke:local
 
 ## Raft App Bot
 
-单个 agent 的 GitHub 评论提及可按仓库切换到 Raft。安装、试点验证和回退步骤见 [Raft App Bot](docs/raft-bot.md)。
+设置 `RAFT_INBOX` 后，所有仓库的 GitHub 评论、PR 行内提及、CI、Argue 及 Linear 派单统一走 Raft。仅设置仓库映射时仍可按仓库试点。安装、验证和回退步骤见 [Raft App Bot](docs/raft-bot.md)。

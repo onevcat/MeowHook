@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { ArgueEngine, DefaultWaitCoordinator, MemorySessionStore, type ArgueResult } from "@onevcat/argue";
+import { ArgueEngine, DefaultWaitCoordinator, MemorySessionStore, type ArgueResult, type AgentTaskDelegate } from "@onevcat/argue";
 import type { Logger } from "pino";
 import { GitHubActionAdapter } from "../../adapters/github-action.js";
 import type { AppConfig } from "../../config.js";
@@ -25,6 +25,7 @@ type ParsedCommentTarget = {
 
 export async function runArgueWorkflow(params: {
   config: AppConfig;
+  delegate?: AgentTaskDelegate;
   event: CanonicalEvent;
   githubAction: GitHubActionAdapter;
   logger: Logger;
@@ -41,7 +42,7 @@ export async function runArgueWorkflow(params: {
     throw new Error("argue_requires_at_least_two_participants");
   }
 
-  const delegate = new OpenClawArgueDelegate(config, event);
+  const delegate = params.delegate ?? new OpenClawArgueDelegate(config, event);
   const engine = new ArgueEngine({
     taskDelegate: delegate,
     sessionStore: new MemorySessionStore(),
@@ -342,7 +343,8 @@ async function postArgueSummaryComment(params: {
     return;
   }
 
-  const issueNumber = await params.githubAction.getIssueNumberFromComment(
+  const payload = params.event.raw.payload as { pull_request?: { number?: number } } | null;
+  const issueNumber = payload?.pull_request?.number ?? await params.githubAction.getIssueNumberFromComment(
     target.owner,
     target.repo,
     target.commentId,

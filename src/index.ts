@@ -56,6 +56,7 @@ const githubSource = new GitHubSourceAdapter(config);
 const linearSource = new LinearSourceAdapter(config);
 const githubAction = new GitHubActionAdapter(config);
 const raftBot = loadRaftBot(config.opsStateDir, githubAction, logger, config.openclawHookTimeoutSeconds * 1000);
+const raftRunner = raftBot?.runner;
 const linearAction = new LinearActionAdapter(config);
 const activeCiAutofixKeys = new Set<string>();
 const traceToCiAutofixKey = new Map<string, string>();
@@ -77,6 +78,7 @@ const AgentCallbackSchema = z.object({
 
 app.get("/healthz", async () => ({
   ok: true,
+  dispatchBackend: raftRunner ? "raft" : raftBot ? "mixed" : "openclaw",
   polling: getPollingStatus()
 }));
 
@@ -121,6 +123,7 @@ app.post("/ops/api/jobs/:traceId/cancel", async (request, reply) => {
     opsStore.markAgent(traceId, agent, "cancelling");
     try {
       // Prefer the in-process CLI handle; fall back to the Gateway task registry for runs we no longer hold.
+      if (raftRunner) throw new Error("Raft does not expose remote run cancellation; contact the assigned agent in its thread.");
       if (!cancelOpenClawRun(traceId, agent)) {
         const sessionKey = job.dispatchTargets.get(agent)?.sessionKey;
         if (!sessionKey) throw new Error("openclaw_run_not_found");
@@ -260,7 +263,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
       )
       : null;
 
-    void runArgueWorkflow({ config, event, githubAction, logger })
+    void runArgueWorkflow({ config, event, githubAction, logger, delegate: raftRunner?.argue(event) })
       .then(async ({ summary }) => {
         if (workingReactionId) {
           await safeReaction(
@@ -330,7 +333,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
     )
     : null;
 
-  const result = await dispatchToOpenClaw(config, event, openClawDispatchOptions);
+  const result = await dispatchEvent(event);
   if (!result.accepted) {
     if (workingReactionId) {
       await safeReaction(
@@ -346,7 +349,7 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
 
     await notifyEscalation(
       config,
-      "MeowHook: OpenClaw dispatch failed",
+      "MeowHook: agent dispatch failed",
       JSON.stringify({ traceId: event.traceId, errors: result.errors }, null, 2)
     );
 
@@ -461,11 +464,11 @@ app.post("/webhooks/linear", { config: { rawBody: true } }, async (request, repl
     return reply.code(200).send({ ok: true, ignored: true });
   }
 
-  const result = await dispatchToOpenClaw(config, event, openClawDispatchOptions);
+  const result = await dispatchEvent(event);
   if (!result.accepted) {
     await notifyEscalation(
       config,
-      "MeowHook: OpenClaw dispatch failed (Linear)",
+      "MeowHook: agent dispatch failed (Linear)",
       JSON.stringify({ traceId: event.traceId, errors: result.errors }, null, 2)
     );
 
@@ -524,7 +527,7 @@ app.post("/callbacks/agent-status", async (request, reply) => {
     return reply.code(400).send({ ok: false, reason: "invalid_body" });
   }
 
-  const payload = applyTerminalHookVerdict(parsed.data);
+  const payload = raftRunner ? parsed.data : applyTerminalHookVerdict(parsed.data);
 
   if (settleArgueTaskFromCallback(payload)) {
     return reply.code(200).send({ ok: true, argue: true });
@@ -659,6 +662,22 @@ const openClawDispatchOptions: OpenClawDispatchOptions = {
     });
   }
 };
+
+async function dispatchEvent(event: CanonicalEvent) {
+  if (!raftRunner) return dispatchToOpenClaw(config, event, openClawDispatchOptions);
+  return raftRunner.dispatch(event, async (agent, result) => {
+    // The receipt can arrive before provider reaction/status calls finish creating the job.
+    while (!getJob(event.traceId) && Date.now() < Date.parse(event.receivedAt) + config.openclawHookTimeoutSeconds * 1000) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    const response = await app.inject({
+      method: "POST", url: "/callbacks/agent-status",
+      headers: { "x-meowhook-callback-token": config.agentCallbackToken },
+      payload: { traceId: event.traceId, agent, ok: result.ok, summary: result.output, error: result.ok ? undefined : result.output }
+    });
+    if (response.statusCode !== 200) throw new Error("Raft completion callback failed: " + response.statusCode);
+  });
+}
 
 function resolveReactionActor(event: { routing: { targetAgents: string[]; mentionedAgents: string[] } }): string | null {
   const firstTarget = event.routing.targetAgents[0];

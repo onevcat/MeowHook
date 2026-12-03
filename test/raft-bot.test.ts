@@ -16,7 +16,7 @@ function event(commentId = 3): CanonicalEvent {
   };
 }
 
-function setup(timeout = 60_000) {
+function setup(timeout = 60_000, inbox?: string) {
   const path = join(mkdtempSync(join(tmpdir(), "mh-raft-")), "raft.db");
   const transport = {
     send: vi.fn(async () => ({ id: "12345678-root", seq: 2, missed: false })),
@@ -26,7 +26,7 @@ function setup(timeout = 60_000) {
     markWorking: vi.fn(async () => 9), clearReaction: vi.fn(), markDone: vi.fn(),
     markFailed: vi.fn(), verifyRaftComment: vi.fn(async () => true)
   };
-  const open = () => new RaftBot(new DatabaseSync(path), { "acme/tools": "#work" }, transport, github, pino({enabled:false}), timeout);
+  const open = () => new RaftBot(new DatabaseSync(path), { "acme/tools": "#work" }, transport, github, pino({enabled:false}), timeout, inbox);
   return { open, transport, github };
 }
 
@@ -86,6 +86,44 @@ describe("Raft dispatch", () => {
     expect(github.markFailed).toHaveBeenCalledOnce();
     expect(github.clearReaction).toHaveBeenCalledOnce();
     expect(transport.read).not.toHaveBeenCalled();
+  });
+
+  it("routes review comments independently of conversation comments with the same ID", async () => {
+    const { open, transport } = setup();
+    const bot = open();
+    const e = event();
+    bot.enqueue(e);
+    const review = { ...e, source: { ...e.source, eventType: "pull_request_review_comment.created" },
+      raw: { headers: {}, payload: { pull_request: { number: 2 }, comment: { id: 3 } } } };
+    expect(bot.enqueue(review)?.duplicate).toBe(false);
+    expect(bot.enqueue(review)?.duplicate).toBe(true);
+    await bot.tick();
+    expect(transport.send).toHaveBeenCalledWith("#work:12345678",
+      expect.stringContaining("https://github.com/acme/tools/pull/2#discussion_r3"), expect.any(String), "onevclaw");
+  });
+
+  it("dispatches an unmapped multi-mention once and waits for every verified receipt", async () => {
+    const { open, transport, github } = setup(60_000, "#inbox");
+    const bot = open();
+    const e = event();
+    e.reply.targetRef = JSON.stringify({ owner: "new", repo: "repo", commentId: 3 });
+    e.routing.targetAgents = ["main", "onevpaw"];
+    const leader = bot.enqueue(e)!.traceId;
+    expect(bot.enqueue(e)?.duplicate).toBe(true);
+    await bot.tick();
+    expect(transport.send).toHaveBeenCalledTimes(3);
+    expect(github.markWorking).toHaveBeenCalledTimes(1);
+    const calls = vi.mocked(transport.send).mock.calls as unknown as string[][];
+    const follower = calls[2][2].slice("mh-work-".length);
+    transport.read.mockResolvedValueOnce([{ senderType:"agent", senderName:"onevclaw", content:`MH-${leader} ok 7`, seq:3 }]);
+    await bot.tick();
+    await bot.tick();
+    expect(github.markDone).not.toHaveBeenCalled();
+    transport.read.mockResolvedValueOnce([{ senderType:"agent", senderName:"onevpaw", content:`MH-${follower} ok 8`, seq:4 }]);
+    await bot.tick();
+    await open().tick();
+    expect(github.markDone).toHaveBeenCalledTimes(1);
+    expect(github.verifyRaftComment).toHaveBeenCalledTimes(2);
   });
 
   it("routes the opted-in comment path only and closes an expired job", async () => {

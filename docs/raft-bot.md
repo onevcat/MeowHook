@@ -1,9 +1,26 @@
 # MeowHook Raft App Bot
 
-The pilot routes single-agent mentions in issue comments and in the conversation
-tab of pull requests. GitHub signature verification, actor allowlisting, and
-mention routing happen before queueing. Review-line comments, multi-agent jobs,
+The pilot routes single-agent mentions in issue comments, PR conversations, and PR review comments.
+Review requests link to the original line and results are verified in the PR conversation. GitHub signature verification, actor allowlisting, and
+mention routing happen before queueing. Multi-agent jobs,
 CI autofix, Argue, Linear, and repositories without a mapping use OpenClaw.
+
+## Server-wide delivery
+
+With `RAFT_INBOX=#your-channel` and a bot key configured, every supported event
+uses Raft, including future repositories. Explicit repository mappings override
+the default for comment jobs. The channel audience must be authorized to see
+the incoming GitHub and Linear data. Add each participating agent and the bot.
+The existing webhook signature checks, actor authorization, CI eligibility,
+and polling filters still apply. Check `dispatchBackend` on `/healthz`:
+`raft` means full routing, `mixed` means repository pilot, `openclaw` means legacy.
+
+Multi-mention comment jobs have one signed-in sender receipt per agent and one
+terminal reaction after all the receipts. CI and Linear use the existing job
+lifecycle. Argue uses a Raft thread for its structured round, report and action
+results. These three workflows keep their active orchestration in memory as
+before; drain them before a restart. Raft does not expose remote run cancellation
+through the App Bot. Contact a running agent in its thread to stop work.
 
 ## Provision the posting identity
 
@@ -49,7 +66,7 @@ MeowHook verifies the cited result comment's author, issue and job marker on
 GitHub before closing the job. A failure receipt or expiration marks it failed.
 Do not include credentials in comments, assignments, or receipts.
 
-To route new work back to OpenClaw, set RAFT_REPO_CHANNELS to an empty object
+To route new work back to OpenClaw, unset `RAFT_INBOX`, set RAFT_REPO_CHANNELS to an empty object
 and restart with the same bot key and state directory. Keep the worker configured
 to finish existing jobs and recognize redeliveries. An active Raft agent's run
 cannot be cancelled through the OpenClaw dashboard. Removing the bot key stops

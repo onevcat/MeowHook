@@ -58,7 +58,9 @@ export class GitHubActionAdapter {
       commentId: number;
     };
 
-    await octokit.reactions.deleteForIssueComment({
+    const remove = event.source.eventType === "pull_request_review_comment.created"
+      ? octokit.reactions.deleteForPullRequestComment : octokit.reactions.deleteForIssueComment;
+    await remove({
       owner: target.owner,
       repo: target.repo,
       comment_id: target.commentId,
@@ -78,7 +80,9 @@ export class GitHubActionAdapter {
       commentId: number;
     };
 
-    const result = await octokit.reactions.createForIssueComment({
+    const create = event.source.eventType === "pull_request_review_comment.created"
+      ? octokit.reactions.createForPullRequestReviewComment : octokit.reactions.createForIssueComment;
+    const result = await create({
       owner: target.owner,
       repo: target.repo,
       comment_id: target.commentId,

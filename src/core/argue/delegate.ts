@@ -165,7 +165,7 @@ function createDeferred(task: AgentTaskInput): DeferredTaskResult {
   };
 }
 
-function buildArgueTaskMessage(task: AgentTaskInput): string {
+export function buildArgueTaskMessage(task: AgentTaskInput): string {
   if (task.kind === "action") {
     return [
       "You are executing one ACTION task in MeowHook argue mode.",
@@ -203,7 +203,7 @@ function buildArgueTaskMessage(task: AgentTaskInput): string {
   ].join("\n");
 }
 
-function normalizeTaskOutputFromText(task: AgentTaskInput, text: string): AgentTaskResult {
+export function normalizeTaskOutputFromText(task: AgentTaskInput, text: string): AgentTaskResult {
   if (task.kind === "action") {
     return {
       kind: "action",
