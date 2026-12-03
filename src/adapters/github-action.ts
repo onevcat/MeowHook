@@ -141,6 +141,20 @@ export class GitHubActionAdapter {
     return this.installationOctokit;
   }
 
+  async verifyRaftComment(repository: string, issue: number, commentId: number, handle: string, key: string): Promise<boolean> {
+    const [owner, repo] = repository.split("/");
+    const octokit = this.getAgentOctokit(handle) ?? await this.getFallbackOctokit();
+    if (!octokit) throw new Error("Missing GitHub credentials for writeback verification");
+    try {
+      const { data } = await octokit.issues.getComment({ owner, repo, comment_id: commentId });
+      return data.issue_url.toLowerCase().endsWith(`/repos/${repository}/issues/${issue}`)
+        && data.user?.login.toLowerCase() === handle && Boolean(data.body?.includes(`MH-${key}`));
+    } catch (err) {
+      if ((err as {status?: number}).status === 404) return false;
+      throw err;
+    }
+  }
+
   async getIssueNumberFromComment(
     owner: string,
     repo: string,

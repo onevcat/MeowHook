@@ -7,3 +7,4 @@ dist/
 ops.sqlite
 ops.sqlite-shm
 ops.sqlite-wal
+raft.sqlite*

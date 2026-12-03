@@ -24,6 +24,7 @@
     "service:logs": "./scripts/launchd-control.sh logs"
   },
   "dependencies": {
+    "@botiverse/raft-sdk": "0.41.0",
     "@fastify/sensible": "^6.0.3",
     "@octokit/auth-app": "^7.1.1",
     "@octokit/rest": "^21.1.1",

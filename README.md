@@ -80,3 +80,7 @@ GITHUB_WEBHOOK_SECRET=replace-with-secret npm run smoke:local
 - OpenClaw transport 使用 Gateway-backed `openclaw agent --json`，等待权威 final 后由 MeowHook 本地完成状态回调；不依赖 OpenClaw core callback patch
 - 可选逻辑身份/执行后端拆分：通过 `OPENCLAW_AGENT_EXECUTION_TARGETS` 把某个 GitHub mention 逻辑身份映射到另一条 OpenClaw 执行路径（例如 `onevtail=claude`），并可用 `OPENCLAW_AGENT_SESSION_KEYS` 指定专用 session 基准前缀
 - 评论 mention 默认按「同 repo + 同 PR/Issue + 同 logical agent」复用会话 key；不同 PR/Issue 隔离。会话映射保存在进程内内存，每月 1 日 03:00（本地时区）自动清空一轮
+
+## Raft App Bot
+
+单个 agent 的 GitHub 评论提及可按仓库切换到 Raft。安装、试点验证和回退步骤见 [Raft App Bot](docs/raft-bot.md)。

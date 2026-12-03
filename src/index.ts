@@ -16,6 +16,7 @@ import { cancelOpenClawRun, dispatchToOpenClaw, type OpenClawDispatchOptions } f
 import { notifyEscalation } from "./core/notifier.js";
 import { createJob, finalizeJob, getJob, getTimedOutJobs, markAgentCancelled, markAgentDone, setAgentSummary, type CiAutofixCommentRef, type JobState } from "./core/job-store.js";
 import { verifyWritebacks, WRITEBACK_CHECK_DELAY_MS } from "./core/writeback-verifier.js";
+import { loadRaftBot } from "./core/raft-bot.js";
 import { decideRouting } from "./core/routing.js";
 import { agentToGithubLogin, buildCiAutofixLifecycleComment, type CiAutofixLifecycleTarget } from "./core/ci-autofix-lifecycle.js";
 import { resolveCiAutofixFallbackByHeadSha } from "./core/ci-autofix-fallback.js";
@@ -54,6 +55,7 @@ await app.register(sensible);
 const githubSource = new GitHubSourceAdapter(config);
 const linearSource = new LinearSourceAdapter(config);
 const githubAction = new GitHubActionAdapter(config);
+const raftBot = loadRaftBot(config.opsStateDir, githubAction, logger, config.openclawHookTimeoutSeconds * 1000);
 const linearAction = new LinearActionAdapter(config);
 const activeCiAutofixKeys = new Set<string>();
 const traceToCiAutofixKey = new Map<string, string>();
@@ -187,6 +189,12 @@ app.post("/webhooks/github", { config: { rawBody: true } }, async (request, repl
         "resolved ci autofix agent by head_sha fallback"
       );
     }
+  }
+
+  if (raftBot && checkWhitelist(event.actor.login, config.allowedGithubUsers).allowed
+    && decideRouting(event).action === "dispatch") {
+    const queued = raftBot.enqueue(event);
+    if (queued) return reply.code(200).send({ ok: true, backend: "raft", ...queued });
   }
 
   const idemKey = `${event.source.platform}:${event.source.deliveryId}:${event.source.eventType}`;
@@ -587,6 +595,11 @@ watchdog.unref();
 app.listen({ host: config.host, port: config.port })
   .then(() => {
     logger.info({ host: config.host, port: config.port }, "MeowHook started");
+    if (raftBot) {
+      const poll = () => void raftBot.tick().catch(err => logger.error({ err }, "Raft worker failed"));
+      poll();
+      setInterval(poll, 5_000).unref();
+    }
     startGithubMentionPolling(config, logger);
   })
   .catch((err) => {
